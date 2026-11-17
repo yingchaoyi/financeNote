@@ -91,6 +91,8 @@ service cloud.firestore {
           'fixedBudget',
           'durableAnnualBudget',
           'monthlyOverrides',
+          'customCategories',
+          'purchaseSources',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -107,6 +109,17 @@ service cloud.firestore {
         (data.fixedBudget is int || data.fixedBudget is float) && data.fixedBudget >= 0 && data.fixedBudget <= 10000000 &&
         (data.durableAnnualBudget is int || data.durableAnnualBudget is float) && data.durableAnnualBudget >= 0 && data.durableAnnualBudget <= 100000000 &&
         data.monthlyOverrides is map && data.monthlyOverrides.keys().size() <= 120 &&
+        (!('customCategories' in data) || (
+          data.customCategories is list &&
+          data.customCategories.size() >= 1 &&
+          data.customCategories.size() <= 20 &&
+          data.customCategories[0] is map
+        )) &&
+        (!('purchaseSources' in data) || (
+          data.purchaseSources is list &&
+          data.purchaseSources.size() <= 40 &&
+          (data.purchaseSources.size() == 0 || (data.purchaseSources[0] is string && data.purchaseSources[0].size() >= 1 && data.purchaseSources[0].size() <= 40))
+        )) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -181,6 +194,9 @@ service cloud.firestore {
           'paymentChannel',
           'accountId',
           'accountLabelSnapshot',
+          'majorCategoryId',
+          'majorCategoryLabel',
+          'purchaseSource',
           'notes',
           'lockByA',
           'lockByB',
@@ -201,6 +217,9 @@ service cloud.firestore {
         data.paymentChannel in ['wechat', 'alipay', 'card_direct', 'unionpay', 'cash', 'other'] &&
         data.accountId is string && data.accountId.size() <= 128 &&
         data.accountLabelSnapshot is string && data.accountLabelSnapshot.size() <= 120 &&
+        (!('majorCategoryId' in data) || (data.majorCategoryId is string && data.majorCategoryId.size() <= 40)) &&
+        (!('majorCategoryLabel' in data) || (data.majorCategoryLabel is string && data.majorCategoryLabel.size() <= 60)) &&
+        (!('purchaseSource' in data) || (data.purchaseSource is string && data.purchaseSource.size() <= 40)) &&
         data.notes is string && data.notes.size() <= 500 &&
         data.lockByA is bool &&
         data.lockByB is bool &&
@@ -296,9 +315,11 @@ service cloud.firestore {
               'fixedBudget',
               'durableAnnualBudget',
               'monthlyOverrides',
+              'customCategories',
+              'purchaseSources',
               'updatedAt'
             ])) ||
-          // Action 2: Invited partner updates household names, dates, or budgets
+          // Action 2: Invited partner updates household names, dates, budgets, or categories/sources
           (request.auth.token.email in existing().memberEmails &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'householdName',
@@ -309,6 +330,8 @@ service cloud.firestore {
               'fixedBudget',
               'durableAnnualBudget',
               'monthlyOverrides',
+              'customCategories',
+              'purchaseSources',
               'updatedAt'
             ]))
         );
@@ -390,6 +413,9 @@ service cloud.firestore {
                 'paymentChannel',
                 'accountId',
                 'accountLabelSnapshot',
+                'majorCategoryId',
+                'majorCategoryLabel',
+                'purchaseSource',
                 'notes',
                 'updatedAt'
               ])) ||

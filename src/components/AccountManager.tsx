@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CreditCard, Plus, Trash2 } from 'lucide-react';
+import { Check, CreditCard, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { ACCOUNT_TYPES, getAccountTypeMeta, getPayerLabel } from '../utils/finance';
 import type {
   AccountType,
@@ -11,6 +11,10 @@ import type {
 interface AccountManagerProps {
   settings: HouseholdSettings;
   onAddAccount: (payload: Omit<PaymentAccount, 'id'>) => Promise<PaymentAccount>;
+  onUpdateAccount: (
+    id: string,
+    payload: Omit<PaymentAccount, 'id'>
+  ) => Promise<PaymentAccount>;
   onDeleteAccount: (id: string) => Promise<void>;
 }
 
@@ -27,6 +31,7 @@ const PRESET_ACCOUNTS: Array<{
 export function AccountManager({
   settings,
   onAddAccount,
+  onUpdateAccount,
   onDeleteAccount,
 }: AccountManagerProps) {
   const [name, setName] = useState('');
@@ -35,6 +40,15 @@ export function AccountManager({
   const [lastFour, setLastFour] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  // Inline edit state for existing accounts
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editType, setEditType] = useState<AccountType>('credit_card');
+  const [editOwner, setEditOwner] = useState<PayerType>('A');
+  const [editLastFour, setEditLastFour] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,6 +71,42 @@ export function AccountManager({
       setError(err instanceof Error ? err.message : '添加账户失败');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const startEdit = (acc: PaymentAccount) => {
+    setEditingId(acc.id);
+    setEditName(acc.name);
+    setEditType(acc.accountType);
+    setEditOwner(acc.owner);
+    setEditLastFour(acc.lastFour || '');
+    setEditError('');
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditError('');
+  };
+
+  const handleSaveEdit = async (id: string) => {
+    setEditError('');
+    if (!editName.trim()) {
+      setEditError('请填写账户或银行卡名称。');
+      return;
+    }
+    setEditSaving(true);
+    try {
+      await onUpdateAccount(id, {
+        name: editName.trim(),
+        accountType: editType,
+        owner: editOwner,
+        lastFour: editLastFour.trim() ? editLastFour.trim().slice(-4) : undefined,
+      });
+      setEditingId(null);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : '修改账户失败');
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -197,6 +247,132 @@ export function AccountManager({
           {settings.accounts.map((acc) => {
             const typeMeta = getAccountTypeMeta(acc.accountType);
             const ownerLabel = getPayerLabel(acc.owner, settings);
+            const isEditing = editingId === acc.id;
+
+            if (isEditing) {
+              return (
+                <div
+                  key={acc.id}
+                  className="p-3.5 border border-slate-400 rounded-md bg-slate-50 space-y-2.5 sm:col-span-2 lg:col-span-1"
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+                    <span>编辑银行卡 / 账户</span>
+                    <button
+                      type="button"
+                      onClick={cancelEdit}
+                      aria-label="取消编辑账户"
+                      className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {editError && (
+                    <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1">
+                      {editError}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="col-span-2">
+                      <label
+                        htmlFor={`edit-acc-name-${acc.id}`}
+                        className="block text-[11px] text-slate-600 mb-0.5"
+                      >
+                        账户名称
+                      </label>
+                      <input
+                        id={`edit-acc-name-${acc.id}`}
+                        type="text"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor={`edit-acc-type-${acc.id}`}
+                        className="block text-[11px] text-slate-600 mb-0.5"
+                      >
+                        类型
+                      </label>
+                      <select
+                        id={`edit-acc-type-${acc.id}`}
+                        value={editType}
+                        onChange={(e) => setEditType(e.target.value as AccountType)}
+                        className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                      >
+                        {ACCOUNT_TYPES.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor={`edit-acc-owner-${acc.id}`}
+                        className="block text-[11px] text-slate-600 mb-0.5"
+                      >
+                        归属人
+                      </label>
+                      <select
+                        id={`edit-acc-owner-${acc.id}`}
+                        value={editOwner}
+                        onChange={(e) => setEditOwner(e.target.value as PayerType)}
+                        className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                      >
+                        <option value="A">{settings.partnerA.name}</option>
+                        <option value="B">{settings.partnerB.name}</option>
+                        <option value="shared">共同账户</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor={`edit-acc-last4-${acc.id}`}
+                        className="block text-[11px] text-slate-600 mb-0.5"
+                      >
+                        卡号后四位
+                      </label>
+                      <input
+                        id={`edit-acc-last4-${acc.id}`}
+                        type="text"
+                        maxLength={4}
+                        value={editLastFour}
+                        onChange={(e) =>
+                          setEditLastFour(e.target.value.replace(/\D/g, '').slice(0, 4))
+                        }
+                        placeholder="留空则无"
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded font-mono-num"
+                      />
+                    </div>
+
+                    <div className="flex items-end justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={cancelEdit}
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded hover:bg-slate-100"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        disabled={editSaving}
+                        onClick={() => void handleSaveEdit(acc.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-slate-900 rounded hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>{editSaving ? '保存中' : '保存'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
             return (
               <div
                 key={acc.id}
@@ -223,14 +399,26 @@ export function AccountManager({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onDeleteAccount(acc.id)}
-                  aria-label={`删除账户 ${acc.name}`}
-                  className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded shrink-0"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => startEdit(acc)}
+                    aria-label={`编辑账户 ${acc.name}`}
+                    title="编辑银行卡或账户"
+                    className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteAccount(acc.id)}
+                    aria-label={`删除账户 ${acc.name}`}
+                    title="删除账户"
+                    className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -239,3 +427,4 @@ export function AccountManager({
     </div>
   );
 }
+

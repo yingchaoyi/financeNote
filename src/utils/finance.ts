@@ -1,6 +1,7 @@
 import type {
   AccountType,
   BudgetConfig,
+  CustomMajorCategory,
   ExpenseRecord,
   HouseholdSettings,
   IncomeRecord,
@@ -99,6 +100,104 @@ export const INCOME_CATEGORIES = [
   '押金/退款返还',
   '其他收入',
 ];
+
+export const DEFAULT_PURCHASE_SOURCES: string[] = [
+  '小红书',
+  '京东',
+  '淘宝',
+  '天猫',
+  '拼多多',
+  '闲鱼',
+];
+
+export const DEFAULT_CUSTOM_CATEGORIES: CustomMajorCategory[] = [
+  {
+    id: 'daily',
+    statGroup: 'daily',
+    icon: MAJOR_CATEGORIES.daily.icon,
+    label: '1. 日常消费（餐饮/买菜/日用）',
+    shortLabel: MAJOR_CATEGORIES.daily.shortLabel,
+    subCategories: [...MAJOR_CATEGORIES.daily.subCategories],
+  },
+  {
+    id: 'fixed',
+    statGroup: 'fixed',
+    icon: MAJOR_CATEGORIES.fixed.icon,
+    label: '2. 固定及周期性支出（房租/水电）',
+    shortLabel: MAJOR_CATEGORIES.fixed.shortLabel,
+    subCategories: [...MAJOR_CATEGORIES.fixed.subCategories],
+  },
+  {
+    id: 'durable',
+    statGroup: 'durable',
+    icon: MAJOR_CATEGORIES.durable.icon,
+    label: '3. 一次性购置及耐用品（家电/床垫）',
+    shortLabel: MAJOR_CATEGORIES.durable.shortLabel,
+    subCategories: [...MAJOR_CATEGORIES.durable.subCategories],
+  },
+];
+
+export function getEffectiveCategories(
+  settings?: Partial<HouseholdSettings>
+): CustomMajorCategory[] {
+  if (settings?.customCategories && settings.customCategories.length > 0) {
+    return settings.customCategories;
+  }
+  return DEFAULT_CUSTOM_CATEGORIES.map((c) => ({
+    ...c,
+    subCategories: [...c.subCategories],
+  }));
+}
+
+export function getEffectivePurchaseSources(
+  settings?: Partial<HouseholdSettings>
+): string[] {
+  if (Array.isArray(settings?.purchaseSources)) {
+    return settings.purchaseSources;
+  }
+  return [...DEFAULT_PURCHASE_SOURCES];
+}
+
+export function getPurchaseSourceLabel(source?: string): string {
+  const clean = typeof source === 'string' ? source.trim() : '';
+  return clean || '无来源';
+}
+
+export function resolveExpenseMajorCategoryMeta(
+  exp: Pick<ExpenseRecord, 'majorCategory' | 'majorCategoryId' | 'majorCategoryLabel'>,
+  settings?: Partial<HouseholdSettings>
+): {
+  id: string;
+  statGroup: MajorCategory;
+  icon: string;
+  label: string;
+  shortLabel: string;
+  textColor: string;
+  color: string;
+} {
+  const categories = getEffectiveCategories(settings);
+  const matched =
+    (exp.majorCategoryId
+      ? categories.find((c) => c.id === exp.majorCategoryId)
+      : undefined) ||
+    categories.find((c) => c.id === exp.majorCategory);
+  const base = MAJOR_CATEGORIES[matched?.statGroup || exp.majorCategory];
+  const label = exp.majorCategoryLabel?.trim() || matched?.label || base.label;
+  const shortLabel =
+    matched?.shortLabel ||
+    exp.majorCategoryLabel?.trim() ||
+    base.shortLabel;
+
+  return {
+    id: matched?.id || exp.majorCategory,
+    statGroup: matched?.statGroup || exp.majorCategory,
+    icon: matched?.icon || base.icon,
+    label,
+    shortLabel,
+    textColor: base.textColor,
+    color: base.color,
+  };
+}
 
 export function formatCurrency(value: number): string {
   const safe = Number.isFinite(value) ? value : 0;
@@ -710,8 +809,14 @@ export const SUBCATEGORY_ICONS: Record<string, string> = {
   其他耐用品: '🪑',
 };
 
-export function getExpenseIcon(exp: Pick<ExpenseRecord, 'majorCategory' | 'subCategory'>): string {
-  return SUBCATEGORY_ICONS[exp.subCategory] || MAJOR_CATEGORIES[exp.majorCategory].icon;
+export function getExpenseIcon(
+  exp: Pick<ExpenseRecord, 'majorCategory' | 'majorCategoryId' | 'majorCategoryLabel' | 'subCategory'>,
+  settings?: Partial<HouseholdSettings>
+): string {
+  return (
+    SUBCATEGORY_ICONS[exp.subCategory] ||
+    resolveExpenseMajorCategoryMeta(exp, settings).icon
+  );
 }
 
 export function getLockIcon(record: Pick<LockState, 'lockByA' | 'lockByB'>): string {
@@ -948,9 +1053,10 @@ export function generateExpensesCsv(
     '日期',
     '星期',
     '消费项目',
-    '一级分类',
+    '支出大类',
     '细分分类',
     '金额(元)',
+    '购买平台来源',
     '付款人',
     '支付渠道',
     '付款账户(含归属)',
@@ -962,11 +1068,13 @@ export function generateExpensesCsv(
   ];
 
   const rows = expenses.map((e) => {
-    const icon = getExpenseIcon(e);
+    const icon = getExpenseIcon(e, settings);
     const lockIcon = getLockIcon(e);
+    const majorMeta = resolveExpenseMajorCategoryMeta(e, settings);
     const payerLabel = getPayerLabel(e.payer, settings);
     const chMeta = getChannelMeta(e.paymentChannel);
     const accountLabel = resolveExpenseAccountLabel(e, settings);
+    const sourceLabel = getPurchaseSourceLabel(e.purchaseSource);
     const lockLabel =
       e.lockByA && e.lockByB
         ? '双方确认锁定'
@@ -981,9 +1089,10 @@ export function generateExpensesCsv(
       e.date,
       getWeekdayLabel(e.date),
       e.title,
-      `${MAJOR_CATEGORIES[e.majorCategory].icon} ${MAJOR_CATEGORIES[e.majorCategory].label}`,
+      `${majorMeta.icon} ${majorMeta.shortLabel}`,
       `${icon} ${e.subCategory}`,
       e.amount.toFixed(2),
+      sourceLabel,
       payerLabel,
       `${chMeta.icon} ${chMeta.label}`,
       accountLabel,

@@ -22,6 +22,10 @@ interface BudgetAccountsViewProps {
   selectedMonth: string;
   onSaveBudgets: (budgets: HouseholdSettings['budgets']) => Promise<void>;
   onAddAccount: (payload: Omit<PaymentAccount, 'id'>) => Promise<PaymentAccount>;
+  onUpdateAccount: (
+    id: string,
+    payload: Omit<PaymentAccount, 'id'>
+  ) => Promise<PaymentAccount>;
   onDeleteAccount: (id: string) => Promise<void>;
 }
 
@@ -32,6 +36,7 @@ export function BudgetAccountsView({
   selectedMonth,
   onSaveBudgets,
   onAddAccount,
+  onUpdateAccount,
   onDeleteAccount,
 }: BudgetAccountsViewProps) {
   const [dailyBudget, setDailyBudget] = useState(
@@ -354,6 +359,7 @@ export function BudgetAccountsView({
       <AccountManager
         settings={settings}
         onAddAccount={onAddAccount}
+        onUpdateAccount={onUpdateAccount}
         onDeleteAccount={onDeleteAccount}
       />
     </div>

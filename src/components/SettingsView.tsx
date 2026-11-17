@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Cloud, Download, Trash2 } from 'lucide-react';
 import type { HouseholdSettings, PaymentAccount } from '../types/ledger';
 import { AccountManager } from './AccountManager';
+import { CategorySourceManager } from './CategorySourceManager';
 
 interface SettingsViewProps {
   settings: HouseholdSettings;
@@ -10,6 +11,10 @@ interface SettingsViewProps {
   ownerEmail: string;
   onSaveSettings: (next: Partial<HouseholdSettings>) => Promise<void>;
   onAddAccount: (payload: Omit<PaymentAccount, 'id'>) => Promise<PaymentAccount>;
+  onUpdateAccount: (
+    id: string,
+    payload: Omit<PaymentAccount, 'id'>
+  ) => Promise<PaymentAccount>;
   onDeleteAccount: (id: string) => Promise<void>;
   onOpenExport: () => void;
   onClearAll: () => Promise<void>;
@@ -22,6 +27,7 @@ export function SettingsView({
   ownerEmail,
   onSaveSettings,
   onAddAccount,
+  onUpdateAccount,
   onDeleteAccount,
   onOpenExport,
   onClearAll,
@@ -234,10 +240,17 @@ export function SettingsView({
         </form>
       </div>
 
+      {/* Custom Categories & Purchase Sources Manager */}
+      <CategorySourceManager
+        settings={settings}
+        onSaveSettings={onSaveSettings}
+      />
+
       {/* Payment Accounts Manager */}
       <AccountManager
         settings={settings}
         onAddAccount={onAddAccount}
+        onUpdateAccount={onUpdateAccount}
         onDeleteAccount={onDeleteAccount}
       />
 

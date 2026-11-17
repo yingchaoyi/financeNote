@@ -1,11 +1,16 @@
 import type {
   AccountType,
   BudgetConfig,
+  CustomMajorCategory,
   MajorCategory,
   PartnerId,
   PayerType,
   PaymentChannel,
 } from '../types/ledger';
+import {
+  DEFAULT_CUSTOM_CATEGORIES,
+  DEFAULT_PURCHASE_SOURCES,
+} from '../utils/finance';
 
 const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -128,16 +133,97 @@ export function sanitizeBudgets(
   };
 }
 
+export function sanitizeCustomCategories(
+  raw: unknown,
+  fallback: CustomMajorCategory[] = DEFAULT_CUSTOM_CATEGORIES
+): CustomMajorCategory[] {
+  if (!Array.isArray(raw)) {
+    return fallback.map((c) => ({ ...c, subCategories: [...c.subCategories] }));
+  }
+
+  const seenIds = new Set<string>();
+  const cleaned: CustomMajorCategory[] = [];
+
+  for (const item of raw.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<CustomMajorCategory>;
+    const rawId = clampString(obj.id, 40);
+    const id = rawId && ID_REGEX.test(rawId) ? rawId : '';
+    if (!id || seenIds.has(id)) continue;
+
+    const statGroup: MajorCategory = VALID_MAJOR_CATEGORIES.includes(
+      obj.statGroup as MajorCategory
+    )
+      ? (obj.statGroup as MajorCategory)
+      : 'daily';
+
+    const label = clampString(obj.label, 60);
+    if (!label) continue;
+
+    const shortLabel = clampString(obj.shortLabel, 40) || label.slice(0, 40);
+    const icon = clampString(obj.icon, 16) || '🏷️';
+
+    const seenSubs = new Set<string>();
+    const subCategories: string[] = [];
+    if (Array.isArray(obj.subCategories)) {
+      for (const s of obj.subCategories.slice(0, 40)) {
+        const cleanSub = clampString(s, 40);
+        if (cleanSub && !seenSubs.has(cleanSub)) {
+          seenSubs.add(cleanSub);
+          subCategories.push(cleanSub);
+        }
+      }
+    }
+
+    seenIds.add(id);
+    cleaned.push({
+      id,
+      statGroup,
+      icon,
+      label,
+      shortLabel,
+      subCategories,
+    });
+  }
+
+  if (cleaned.length === 0) {
+    return fallback.map((c) => ({ ...c, subCategories: [...c.subCategories] }));
+  }
+  return cleaned;
+}
+
+export function sanitizePurchaseSources(
+  raw: unknown,
+  fallback: string[] = DEFAULT_PURCHASE_SOURCES
+): string[] {
+  if (!Array.isArray(raw)) {
+    return [...fallback];
+  }
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const item of raw.slice(0, 40)) {
+    const val = clampString(item, 40);
+    if (val && val !== '无来源' && !seen.has(val)) {
+      seen.add(val);
+      cleaned.push(val);
+    }
+  }
+  return cleaned;
+}
+
 export interface SanitizedExpenseInput {
   date: string;
   title: string;
   majorCategory: MajorCategory;
+  majorCategoryId: string;
+  majorCategoryLabel: string;
   subCategory: string;
   amount: number;
   payer: PayerType;
   paymentChannel: PaymentChannel;
   accountId: string;
   accountLabelSnapshot: string;
+  purchaseSource: string;
   notes: string;
   lockByA: boolean;
   lockByB: boolean;
@@ -149,12 +235,15 @@ export function sanitizeExpenseInput(input: {
   date: unknown;
   title: unknown;
   majorCategory: unknown;
+  majorCategoryId?: unknown;
+  majorCategoryLabel?: unknown;
   subCategory: unknown;
   amount: unknown;
   payer: unknown;
   paymentChannel?: unknown;
   accountId?: unknown;
   accountLabelSnapshot?: unknown;
+  purchaseSource?: unknown;
   notes?: unknown;
   lockByA?: unknown;
   lockByB?: unknown;
@@ -186,16 +275,26 @@ export function sanitizeExpenseInput(input: {
   const rawAccountId = clampString(input.accountId, 128);
   const accountId = rawAccountId && ID_REGEX.test(rawAccountId) ? rawAccountId : '';
 
+  const rawMajorId = clampString(input.majorCategoryId, 40);
+  const majorCategoryId =
+    rawMajorId && ID_REGEX.test(rawMajorId) ? rawMajorId : majorCategory;
+
+  const rawSource = clampString(input.purchaseSource, 40);
+  const purchaseSource = rawSource === '无来源' ? '' : rawSource;
+
   return {
     date: sanitizeDateStr(input.date),
     title,
     majorCategory,
+    majorCategoryId,
+    majorCategoryLabel: clampString(input.majorCategoryLabel, 60),
     subCategory,
     amount: sanitizePositiveAmount(input.amount, '消费金额'),
     payer,
     paymentChannel,
     accountId,
     accountLabelSnapshot: clampString(input.accountLabelSnapshot, 120),
+    purchaseSource,
     notes: clampString(input.notes, 500),
     lockByA: Boolean(input.lockByA),
     lockByB: Boolean(input.lockByB),

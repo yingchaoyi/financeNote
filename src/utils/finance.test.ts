@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_PURCHASE_SOURCES,
   calculateAnnualSummary,
   calculatePaymentSummary,
   calculatePeriodSummary,
@@ -9,11 +10,15 @@ import {
   filterExpensesByGranularity,
   filterIncomesByGranularity,
   generateExpensesCsv,
+  getEffectiveCategories,
+  getEffectivePurchaseSources,
   getIsoWeekKey,
   getLockStatus,
   getPeriodLabel,
+  getPurchaseSourceLabel,
   getWeekRange,
   parseCustomDateRange,
+  resolveExpenseMajorCategoryMeta,
 } from './finance';
 import type {
   BudgetConfig,
@@ -326,4 +331,74 @@ test('supports custom date-range filtering, reversed date auto-correction, and l
     '自定义周期 (2026-11-05 至 2026-11-18)'
   );
 });
+
+test('supports custom major categories, optional purchase platform sources, and 无来源 fallback', () => {
+  assert.deepEqual(DEFAULT_PURCHASE_SOURCES, [
+    '小红书',
+    '京东',
+    '淘宝',
+    '天猫',
+    '拼多多',
+    '闲鱼',
+  ]);
+  assert.equal(getPurchaseSourceLabel(''), '无来源');
+  assert.equal(getPurchaseSourceLabel(undefined), '无来源');
+  assert.equal(getPurchaseSourceLabel('  京东  '), '京东');
+
+  const customSettings: HouseholdSettings = {
+    householdName: '测试账本',
+    moveInDate: '2026-11-01',
+    partnerA: { id: 'A', name: '林屿' },
+    partnerB: { id: 'B', name: '苏禾' },
+    accounts: sampleAccounts,
+    budgets: baseBudgets,
+    customCategories: [
+      {
+        id: 'cat_pets',
+        statGroup: 'daily',
+        icon: '🐾',
+        label: '宠物开销',
+        shortLabel: '宠物开销',
+        subCategories: ['猫粮', '猫砂'],
+      },
+    ],
+    purchaseSources: ['小红书', '山姆'],
+  };
+
+  assert.equal(getEffectiveCategories(customSettings)[0].id, 'cat_pets');
+  assert.deepEqual(getEffectivePurchaseSources(customSettings), ['小红书', '山姆']);
+
+  // Empty array of purchaseSources should be respected (not replaced by defaults)
+  assert.deepEqual(
+    getEffectivePurchaseSources({ ...customSettings, purchaseSources: [] }),
+    []
+  );
+
+  const customExp = makeExpense({
+    id: 'pet-1',
+    title: '冻干猫粮',
+    majorCategory: 'daily',
+    majorCategoryId: 'cat_pets',
+    majorCategoryLabel: '宠物开销',
+    subCategory: '猫粮',
+    purchaseSource: '',
+  });
+
+  const resolvedMeta = resolveExpenseMajorCategoryMeta(customExp, customSettings);
+  assert.equal(resolvedMeta.shortLabel, '宠物开销');
+  assert.equal(resolvedMeta.icon, '🐾');
+  assert.equal(resolvedMeta.statGroup, 'daily');
+
+  const csvNoSource = generateExpensesCsv([customExp], customSettings);
+  assert.ok(csvNoSource.includes('购买平台来源'));
+  assert.ok(csvNoSource.includes('无来源'));
+  assert.ok(csvNoSource.includes('宠物开销'));
+
+  const csvWithSource = generateExpensesCsv(
+    [{ ...customExp, purchaseSource: '京东' }],
+    customSettings
+  );
+  assert.ok(csvWithSource.includes('京东'));
+});
+
 

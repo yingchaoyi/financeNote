@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import {
   ACCOUNT_TYPES,
@@ -6,9 +6,12 @@ import {
   MAJOR_CATEGORIES,
   PAYMENT_CHANNELS,
   formatAccountDisplay,
+  getEffectiveCategories,
+  getEffectivePurchaseSources,
 } from '../utils/finance';
 import type {
   AccountType,
+  CustomMajorCategory,
   ExpenseRecord,
   HouseholdSettings,
   MajorCategory,
@@ -33,12 +36,15 @@ interface EntryModalProps {
       date: string;
       title: string;
       majorCategory: MajorCategory;
+      majorCategoryId?: string;
+      majorCategoryLabel?: string;
       subCategory: string;
       amount: number;
       payer: PayerType;
       paymentChannel: PaymentChannel;
       accountId?: string;
       accountLabelSnapshot?: string;
+      purchaseSource?: string;
       notes: string;
       lockByA: boolean;
       lockByB: boolean;
@@ -78,17 +84,23 @@ export function EntryModal({
   onSaveIncome,
   onQuickAddAccount,
 }: EntryModalProps) {
+  const effectiveCategories = getEffectiveCategories(settings);
+  const effectiveSources = getEffectivePurchaseSources(settings);
+
   const [mode, setMode] = useState<EntryMode>(initialMode);
   const [date, setDate] = useState('');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [majorCategory, setMajorCategory] = useState<MajorCategory>('daily');
+  const [majorCategoryId, setMajorCategoryId] = useState<string>('daily');
+  const [majorCategoryLabel, setMajorCategoryLabel] = useState<string>('');
   const [subCategory, setSubCategory] = useState(
     MAJOR_CATEGORIES.daily.subCategories[0]
   );
   const [payer, setPayer] = useState<PayerType>('A');
   const [paymentChannel, setPaymentChannel] = useState<PaymentChannel>('wechat');
   const [accountId, setAccountId] = useState<string>('');
+  const [purchaseSource, setPurchaseSource] = useState<string>('');
   const [incomeCategory, setIncomeCategory] = useState(INCOME_CATEGORIES[0]);
   const [recipient, setRecipient] = useState<PartnerId | 'shared'>('shared');
   const [notes, setNotes] = useState('');
@@ -104,6 +116,9 @@ export function EntryModal({
   const [newAccLast4, setNewAccLast4] = useState('');
   const [addingAccount, setAddingAccount] = useState(false);
 
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   useEffect(() => {
     if (!open) return;
     setError('');
@@ -111,28 +126,56 @@ export function EntryModal({
     setShowAddAccount(false);
     setNewAccName('');
     setNewAccLast4('');
+
+    const cats = getEffectiveCategories(settingsRef.current);
     if (editingExpense) {
+      const matchedCat =
+        (editingExpense.majorCategoryId
+          ? cats.find((c) => c.id === editingExpense.majorCategoryId)
+          : undefined) || cats.find((c) => c.id === editingExpense.majorCategory);
       setMode('expense');
       setDate(editingExpense.date);
       setTitle(editingExpense.title);
       setAmount(String(editingExpense.amount));
-      setMajorCategory(editingExpense.majorCategory);
+      setMajorCategory(matchedCat?.statGroup || editingExpense.majorCategory);
+      setMajorCategoryId(
+        matchedCat?.id ||
+          editingExpense.majorCategoryId ||
+          editingExpense.majorCategory
+      );
+      setMajorCategoryLabel(
+        matchedCat?.shortLabel ||
+          editingExpense.majorCategoryLabel ||
+          MAJOR_CATEGORIES[editingExpense.majorCategory].shortLabel
+      );
       setSubCategory(editingExpense.subCategory);
       setPayer(editingExpense.payer);
       setPaymentChannel(editingExpense.paymentChannel || 'wechat');
       setAccountId(editingExpense.accountId || '');
+      setPurchaseSource(editingExpense.purchaseSource || '');
       setNotes(editingExpense.notes || '');
       setLockOnCreate(false);
     } else {
+      const firstCat = cats[0] || {
+        id: 'daily',
+        statGroup: 'daily' as MajorCategory,
+        icon: MAJOR_CATEGORIES.daily.icon,
+        label: MAJOR_CATEGORIES.daily.label,
+        shortLabel: MAJOR_CATEGORIES.daily.shortLabel,
+        subCategories: MAJOR_CATEGORIES.daily.subCategories,
+      };
       setMode(initialMode);
       setDate(getTodayOrMonthDefault(defaultMonth));
       setTitle('');
       setAmount('');
-      setMajorCategory('daily');
-      setSubCategory(MAJOR_CATEGORIES.daily.subCategories[0]);
+      setMajorCategory(firstCat.statGroup);
+      setMajorCategoryId(firstCat.id);
+      setMajorCategoryLabel(firstCat.shortLabel);
+      setSubCategory(firstCat.subCategories[0] || '其他');
       setPayer(activePartner);
       setPaymentChannel('wechat');
       setAccountId('');
+      setPurchaseSource('');
       setIncomeCategory(INCOME_CATEGORIES[0]);
       setRecipient(activePartner);
       setNotes('');
@@ -143,9 +186,42 @@ export function EntryModal({
 
   if (!open) return null;
 
-  const handleMajorChange = (nextMajor: MajorCategory) => {
-    setMajorCategory(nextMajor);
-    setSubCategory(MAJOR_CATEGORIES[nextMajor].subCategories[0]);
+  // Preserve deleted historical category/subcategory/source when editing legacy records
+  const categoryOptions: CustomMajorCategory[] = effectiveCategories.some(
+    (c) => c.id === majorCategoryId
+  )
+    ? effectiveCategories
+    : [
+        ...effectiveCategories,
+        {
+          id: majorCategoryId,
+          statGroup: majorCategory,
+          icon: MAJOR_CATEGORIES[majorCategory].icon,
+          label: `${majorCategoryLabel || MAJOR_CATEGORIES[majorCategory].label}（历史分类）`,
+          shortLabel: majorCategoryLabel || MAJOR_CATEGORIES[majorCategory].shortLabel,
+          subCategories: subCategory ? [subCategory] : ['其他'],
+        },
+      ];
+
+  const activeCategoryObj =
+    categoryOptions.find((c) => c.id === majorCategoryId) || categoryOptions[0];
+
+  const subCategoryOptions = activeCategoryObj.subCategories.includes(subCategory)
+    ? activeCategoryObj.subCategories
+    : [subCategory, ...activeCategoryObj.subCategories].filter(Boolean);
+
+  const sourceOptions =
+    purchaseSource && !effectiveSources.includes(purchaseSource)
+      ? [purchaseSource, ...effectiveSources]
+      : effectiveSources;
+
+  const handleMajorChange = (nextCatId: string) => {
+    const matched =
+      categoryOptions.find((c) => c.id === nextCatId) || categoryOptions[0];
+    setMajorCategoryId(matched.id);
+    setMajorCategory(matched.statGroup);
+    setMajorCategoryLabel(matched.shortLabel);
+    setSubCategory(matched.subCategories[0] || '其他');
   };
 
   const handleAccountSelect = (nextAccountId: string) => {
@@ -212,6 +288,8 @@ export function EntryModal({
             date,
             title: title.trim(),
             majorCategory,
+            majorCategoryId,
+            majorCategoryLabel: majorCategoryLabel || activeCategoryObj.shortLabel,
             subCategory,
             amount: numAmount,
             payer,
@@ -220,6 +298,7 @@ export function EntryModal({
             accountLabelSnapshot: matchedAccount
               ? formatAccountDisplay(matchedAccount, settings)
               : undefined,
+            purchaseSource: purchaseSource.trim(),
             notes: notes.trim(),
             lockByA: editingExpense
               ? editingExpense.lockByA
@@ -386,13 +465,15 @@ export function EntryModal({
                   </label>
                   <select
                     id="entry-major-cat"
-                    value={majorCategory}
-                    onChange={(e) => handleMajorChange(e.target.value as MajorCategory)}
+                    value={majorCategoryId}
+                    onChange={(e) => handleMajorChange(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
                   >
-                    <option value="daily">1. 日常消费（餐饮/买菜/日用）</option>
-                    <option value="fixed">2. 固定及周期性支出（房租/水电）</option>
-                    <option value="durable">3. 一次性购置及耐用品（家电/床垫）</option>
+                    {categoryOptions.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.icon} {cat.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -409,7 +490,7 @@ export function EntryModal({
                     onChange={(e) => setSubCategory(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
                   >
-                    {MAJOR_CATEGORIES[majorCategory].subCategories.map((sub) => (
+                    {subCategoryOptions.map((sub) => (
                       <option key={sub} value={sub}>
                         {sub}
                       </option>
@@ -632,6 +713,34 @@ export function EntryModal({
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Optional Purchase Platform Source */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="entry-purchase-source"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    购买平台来源（可选）
+                  </label>
+                  <span className="text-[11px] text-slate-400">
+                    非必选 · 选回「无来源」即可清除
+                  </span>
+                </div>
+                <select
+                  id="entry-purchase-source"
+                  value={purchaseSource}
+                  onChange={(e) => setPurchaseSource(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
+                >
+                  <option value="">无来源</option>
+                  {sourceOptions.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
               </div>
             </>
           ) : (

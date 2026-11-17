@@ -72,6 +72,14 @@
           "type": "object",
           "description": "Optional per-month budget overrides keyed by YYYY-MM."
         },
+        "customCategories": {
+          "type": "array",
+          "description": "Bounded list (max 20) of customizable major expense categories and their sub-categories."
+        },
+        "purchaseSources": {
+          "type": "array",
+          "description": "Bounded list (max 40) of customizable purchase platform source labels."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -211,6 +219,18 @@
         "accountLabelSnapshot": {
           "type": "string",
           "maxLength": 120
+        },
+        "majorCategoryId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "majorCategoryLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "purchaseSource": {
+          "type": "string",
+          "maxLength": 40
         },
         "notes": {
           "type": "string",

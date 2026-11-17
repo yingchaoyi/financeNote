@@ -14,6 +14,7 @@ import {
   getMonthKey,
   getPayerLabel,
   resolveExpenseAccountLabel,
+  resolveExpenseMajorCategoryMeta,
 } from '../utils/finance';
 import type {
   ExpenseRecord,
@@ -490,7 +491,7 @@ export function OverviewView({
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {sortedRecent.map((exp) => {
-                const meta = MAJOR_CATEGORIES[exp.majorCategory];
+                const meta = resolveExpenseMajorCategoryMeta(exp, settings);
                 const lockStatus = getLockStatus(exp);
                 const actorLocked =
                   activePartner === 'A' ? exp.lockByA : exp.lockByB;
@@ -508,6 +509,12 @@ export function OverviewView({
                         <span className={meta.textColor}>{meta.shortLabel}</span>
                         <span className="mx-1.5 text-slate-300">·</span>
                         <span>{exp.subCategory}</span>
+                        {exp.purchaseSource && (
+                          <>
+                            <span className="mx-1.5 text-slate-300">·</span>
+                            <span>来源：{exp.purchaseSource}</span>
+                          </>
+                        )}
                       </div>
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">

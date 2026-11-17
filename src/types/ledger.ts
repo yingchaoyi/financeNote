@@ -28,6 +28,15 @@ export interface PaymentAccount {
  */
 export type MajorCategory = 'daily' | 'fixed' | 'durable';
 
+export interface CustomMajorCategory {
+  id: string; // 'daily' | 'fixed' | 'durable' | custom ID
+  statGroup: MajorCategory; // Which statistical bucket this category aggregates into
+  icon: string;
+  label: string; // e.g. 日常消费（餐饮/买菜/日用）
+  shortLabel: string; // e.g. 日常消费
+  subCategories: string[];
+}
+
 export interface LockState {
   lockByA: boolean;
   lockByB: boolean;
@@ -40,12 +49,15 @@ export interface ExpenseRecord {
   date: string; // YYYY-MM-DD
   title: string;
   majorCategory: MajorCategory;
+  majorCategoryId?: string;
+  majorCategoryLabel?: string;
   subCategory: string;
   amount: number;
   payer: PayerType; // 由谁支付：A / B / 共同账户
   paymentChannel?: PaymentChannel; // 支付渠道：微信支付 / 支付宝 / 银行卡直付等
   accountId?: string; // 关联付款账户 ID（如中国银行信用卡、中信储蓄卡）
   accountLabelSnapshot?: string; // 账户快照名称，防止后续删改账户丢失历史说明
+  purchaseSource?: string; // 购买平台来源（如：小红书、京东、淘宝、天猫、拼多多、闲鱼；留空为无来源）
   notes?: string;
   lockByA: boolean;
   lockByB: boolean;
@@ -98,6 +110,8 @@ export interface HouseholdSettings {
   partnerB: PartnerProfile;
   accounts: PaymentAccount[];
   budgets: BudgetConfig;
+  customCategories?: CustomMajorCategory[];
+  purchaseSources?: string[];
 }
 
 export interface LedgerState {

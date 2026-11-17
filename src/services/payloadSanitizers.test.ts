@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   assertValidId,
   sanitizeAccountInput,
+  sanitizeCustomCategories,
   sanitizeExpenseInput,
   sanitizeIncomeInput,
   sanitizeMemberEmails,
+  sanitizePurchaseSources,
 } from './payloadSanitizers';
 
 test('rejects poisoned IDs and oversized or invalid payloads', () => {
@@ -80,3 +82,60 @@ test('clamps strings and bounds memberEmails list to max 2 unique emails', () =>
   });
   assert.equal(inc.recipient, 'shared');
 });
+
+test('sanitizes custom categories, purchase sources, and normalizes 无来源 to empty string', () => {
+  const cats = sanitizeCustomCategories([
+    {
+      id: 'cat_travel',
+      statGroup: 'daily',
+      icon: '✈️',
+      label: '旅行游玩',
+      shortLabel: '旅行',
+      subCategories: ['机票', '机票', '酒店', ''],
+    },
+    {
+      id: '../bad-id',
+      statGroup: 'daily',
+      icon: '🏷️',
+      label: '非法ID',
+      subCategories: ['其他'],
+    },
+  ]);
+  assert.equal(cats.length, 1);
+  assert.deepEqual(cats[0].subCategories, ['机票', '酒店']);
+
+  const sources = sanitizePurchaseSources([
+    '小红书',
+    '无来源',
+    '京东',
+    '小红书',
+    '   ',
+    '抖音',
+  ]);
+  assert.deepEqual(sources, ['小红书', '京东', '抖音']);
+
+  const expCleared = sanitizeExpenseInput({
+    date: '2026-11-17',
+    title: '显示器',
+    majorCategory: 'durable',
+    majorCategoryId: 'durable',
+    majorCategoryLabel: '耐用品/一次性',
+    subCategory: '小家电',
+    amount: 2699.1,
+    payer: 'A',
+    purchaseSource: '无来源',
+  });
+  assert.equal(expCleared.purchaseSource, '');
+
+  const expWithPlatform = sanitizeExpenseInput({
+    date: '2026-11-17',
+    title: '显示器',
+    majorCategory: 'durable',
+    subCategory: '小家电',
+    amount: 2699.1,
+    payer: 'A',
+    purchaseSource: '  京东  ',
+  });
+  assert.equal(expWithPlatform.purchaseSource, '京东');
+});
+

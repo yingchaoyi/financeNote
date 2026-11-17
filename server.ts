@@ -3,7 +3,6 @@ import express from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import {
-  MAJOR_CATEGORIES,
   calculatePaymentSummary,
   filterExpensesByGranularity,
   filterIncomesByGranularity,
@@ -12,8 +11,10 @@ import {
   getLockIcon,
   getPayerLabel,
   getPeriodLabel,
+  getPurchaseSourceLabel,
   getWeekdayLabel,
   resolveExpenseAccountLabel,
+  resolveExpenseMajorCategoryMeta,
   type ExportGranularity,
 } from './src/utils/finance';
 import type {
@@ -99,6 +100,7 @@ app.post('/api/export/xlsx', async (req, res) => {
       { key: 'major', width: 22 },
       { key: 'sub', width: 16 },
       { key: 'amount', width: 14 },
+      { key: 'source', width: 16 },
       { key: 'payer', width: 15 },
       { key: 'channel', width: 16 },
       { key: 'account', width: 26 },
@@ -110,7 +112,7 @@ app.post('/api/export/xlsx', async (req, res) => {
       `📊 ${settings.householdName} — 消费导出报表 (${periodLabel})`,
     ]);
     titleRow.font = { bold: true, size: 14 };
-    sheet.mergeCells('A1:L1');
+    sheet.mergeCells('A1:M1');
 
     sheet.addRow([
       '🛒 日常消费',
@@ -159,9 +161,10 @@ app.post('/api/export/xlsx', async (req, res) => {
       '日期',
       '星期',
       '消费项目',
-      '一级分类',
+      '支出大类',
       '细分分类',
       '金额(元)',
+      '购买平台来源',
       '付款人',
       '支付渠道',
       '付款账户(含归属)',
@@ -179,11 +182,13 @@ app.post('/api/export/xlsx', async (req, res) => {
     });
 
     for (const e of expenses) {
-      const icon = getExpenseIcon(e);
+      const icon = getExpenseIcon(e, settings);
       const lockIcon = getLockIcon(e);
+      const majorMeta = resolveExpenseMajorCategoryMeta(e, settings);
       const payerLabel = getPayerLabel(e.payer, settings);
       const chMeta = getChannelMeta(e.paymentChannel);
       const accountLabel = resolveExpenseAccountLabel(e, settings);
+      const sourceLabel = getPurchaseSourceLabel(e.purchaseSource);
       const lockLabel =
         e.lockByA && e.lockByB
           ? '双方确认锁定'
@@ -198,9 +203,10 @@ app.post('/api/export/xlsx', async (req, res) => {
         e.date,
         getWeekdayLabel(e.date),
         e.title,
-        `${MAJOR_CATEGORIES[e.majorCategory].icon} ${MAJOR_CATEGORIES[e.majorCategory].label}`,
+        `${majorMeta.icon} ${majorMeta.shortLabel}`,
         `${icon} ${e.subCategory}`,
         e.amount,
+        sourceLabel,
         payerLabel,
         `${chMeta.icon} ${chMeta.label}`,
         accountLabel,

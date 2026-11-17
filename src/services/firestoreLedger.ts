@@ -24,6 +24,8 @@ import type {
   PaymentAccount,
 } from '../types/ledger';
 import {
+  DEFAULT_CUSTOM_CATEGORIES,
+  DEFAULT_PURCHASE_SOURCES,
   canDeleteRecord,
   canUnilateralUnlock,
   formatAccountDisplay,
@@ -35,10 +37,12 @@ import {
   sanitizeAccountInput,
   sanitizeActor,
   sanitizeBudgets,
+  sanitizeCustomCategories,
   sanitizeDateStr,
   sanitizeExpenseInput,
   sanitizeIncomeInput,
   sanitizeMemberEmails,
+  sanitizePurchaseSources,
 } from './payloadSanitizers';
 
 export interface HouseholdContext {
@@ -75,6 +79,11 @@ export function createDefaultSettings(moveInDate?: string): HouseholdSettings {
       durableAnnualBudget: 25000,
       monthlyOverrides: {},
     },
+    customCategories: DEFAULT_CUSTOM_CATEGORIES.map((c) => ({
+      ...c,
+      subCategories: [...c.subCategories],
+    })),
+    purchaseSources: [...DEFAULT_PURCHASE_SOURCES],
   };
 }
 
@@ -128,6 +137,14 @@ function mapDocToSettings(
           ? (data.monthlyOverrides as HouseholdSettings['budgets']['monthlyOverrides'])
           : {},
     },
+    customCategories: sanitizeCustomCategories(
+      data.customCategories,
+      fallback.customCategories
+    ),
+    purchaseSources: sanitizePurchaseSources(
+      data.purchaseSources,
+      fallback.purchaseSources
+    ),
   };
 }
 
@@ -210,6 +227,8 @@ export async function resolveOrCreateHousehold(
       fixedBudget: defaults.budgets.fixedBudget,
       durableAnnualBudget: defaults.budgets.durableAnnualBudget,
       monthlyOverrides: {},
+      customCategories: defaults.customCategories,
+      purchaseSources: defaults.purchaseSources,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -318,6 +337,12 @@ export function subscribeHouseholdData(
             date: String(raw.date || ''),
             title: String(raw.title || ''),
             majorCategory: (raw.majorCategory || 'daily') as ExpenseRecord['majorCategory'],
+            majorCategoryId: raw.majorCategoryId
+              ? String(raw.majorCategoryId)
+              : undefined,
+            majorCategoryLabel: raw.majorCategoryLabel
+              ? String(raw.majorCategoryLabel)
+              : undefined,
             subCategory: String(raw.subCategory || ''),
             amount: Number(raw.amount) || 0,
             payer: (raw.payer || 'A') as ExpenseRecord['payer'],
@@ -326,6 +351,7 @@ export function subscribeHouseholdData(
             accountLabelSnapshot: raw.accountLabelSnapshot
               ? String(raw.accountLabelSnapshot)
               : undefined,
+            purchaseSource: raw.purchaseSource ? String(raw.purchaseSource) : '',
             notes: raw.notes ? String(raw.notes) : '',
             lockByA: Boolean(raw.lockByA),
             lockByB: Boolean(raw.lockByB),
@@ -489,12 +515,18 @@ export const firestoreLedgerService = {
       date: payload.date ?? existing.date,
       title: payload.title ?? existing.title,
       majorCategory: payload.majorCategory ?? existing.majorCategory,
+      majorCategoryId: payload.majorCategoryId ?? existing.majorCategoryId,
+      majorCategoryLabel: payload.majorCategoryLabel ?? existing.majorCategoryLabel,
       subCategory: payload.subCategory ?? existing.subCategory,
       amount: payload.amount ?? existing.amount,
       payer: payload.payer ?? existing.payer,
       paymentChannel: payload.paymentChannel ?? existing.paymentChannel ?? 'wechat',
       accountId: nextAccountId,
       accountLabelSnapshot: nextSnapshot,
+      purchaseSource:
+        payload.purchaseSource !== undefined
+          ? payload.purchaseSource
+          : existing.purchaseSource || '',
       notes: payload.notes !== undefined ? payload.notes : existing.notes || '',
       lockByA: existing.lockByA,
       lockByB: existing.lockByB,
@@ -508,12 +540,15 @@ export const firestoreLedgerService = {
         date: clean.date,
         title: clean.title,
         majorCategory: clean.majorCategory,
+        majorCategoryId: clean.majorCategoryId,
+        majorCategoryLabel: clean.majorCategoryLabel,
         subCategory: clean.subCategory,
         amount: clean.amount,
         payer: clean.payer,
         paymentChannel: clean.paymentChannel,
         accountId: clean.accountId,
         accountLabelSnapshot: clean.accountLabelSnapshot,
+        purchaseSource: clean.purchaseSource,
         notes: clean.notes,
         updatedAt: serverTimestamp(),
       });
@@ -804,6 +839,32 @@ export const firestoreLedgerService = {
     };
   },
 
+  async updateAccount(
+    ctx: HouseholdContext,
+    accountId: string,
+    payload: Omit<PaymentAccount, 'id'>
+  ): Promise<PaymentAccount> {
+    const cleanId = assertValidId(accountId, 'accountId');
+    const clean = sanitizeAccountInput(payload);
+    const path = `households/${ctx.householdId}/accounts/${cleanId}`;
+    try {
+      await updateDoc(doc(db, 'households', ctx.householdId, 'accounts', cleanId), {
+        ...clean,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+    return {
+      id: cleanId,
+      name: clean.name,
+      accountType: clean.accountType,
+      owner: clean.owner,
+      lastFour: clean.lastFour || undefined,
+      notes: clean.notes || undefined,
+    };
+  },
+
   async deleteAccount(ctx: HouseholdContext, accountId: string): Promise<void> {
     const cleanId = assertValidId(accountId, 'accountId');
     const path = `households/${ctx.householdId}/accounts/${cleanId}`;
@@ -837,6 +898,18 @@ export const firestoreLedgerService = {
       clampString(next.partnerB?.name ?? currentSettings.partnerB.name, 40) || '爱人';
 
     const cleanBudgets = sanitizeBudgets(next.budgets, currentSettings.budgets);
+    const cleanCategories = sanitizeCustomCategories(
+      next.customCategories !== undefined
+        ? next.customCategories
+        : currentSettings.customCategories,
+      currentSettings.customCategories
+    );
+    const cleanSources = sanitizePurchaseSources(
+      next.purchaseSources !== undefined
+        ? next.purchaseSources
+        : currentSettings.purchaseSources,
+      currentSettings.purchaseSources
+    );
     const path = `households/${ctx.householdId}`;
 
     if (ctx.isOwner) {
@@ -873,6 +946,8 @@ export const firestoreLedgerService = {
           fixedBudget: cleanBudgets.fixedBudget,
           durableAnnualBudget: cleanBudgets.durableAnnualBudget,
           monthlyOverrides: cleanBudgets.monthlyOverrides,
+          customCategories: cleanCategories,
+          purchaseSources: cleanSources,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
@@ -907,7 +982,7 @@ export const firestoreLedgerService = {
         }
       }
     } else {
-      // Invited partner can update household name, move-in date, partner display names, and budgets
+      // Invited partner can update household name, move-in date, partner display names, budgets, and categories/sources
       try {
         await updateDoc(doc(db, 'households', ctx.householdId), {
           householdName,
@@ -918,6 +993,8 @@ export const firestoreLedgerService = {
           fixedBudget: cleanBudgets.fixedBudget,
           durableAnnualBudget: cleanBudgets.durableAnnualBudget,
           monthlyOverrides: cleanBudgets.monthlyOverrides,
+          customCategories: cleanCategories,
+          purchaseSources: cleanSources,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {

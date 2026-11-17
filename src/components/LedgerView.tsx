@@ -9,23 +9,25 @@ import {
   Unlock,
 } from 'lucide-react';
 import {
-  MAJOR_CATEGORIES,
   PAYMENT_CHANNELS,
   canDeleteRecord,
   formatAccountDisplay,
   formatCurrency,
   getChannelMeta,
+  getEffectiveCategories,
+  getEffectivePurchaseSources,
   getLockStatus,
   getMonthKey,
   getPayerLabel,
+  getPurchaseSourceLabel,
   resolveExpenseAccountLabel,
+  resolveExpenseMajorCategoryMeta,
 } from '../utils/finance';
 import type {
   ExpenseRecord,
   HouseholdSettings,
   IncomeRecord,
   LockStatus,
-  MajorCategory,
   PartnerId,
   PayerType,
   PaymentChannel,
@@ -68,23 +70,41 @@ export function LedgerView({
 }: LedgerViewProps) {
   const [ledgerTab, setLedgerTab] = useState<'expenses' | 'incomes'>('expenses');
   const [searchQuery, setSearchQuery] = useState('');
-  const [majorFilter, setMajorFilter] = useState<MajorCategory | 'ALL'>('ALL');
+  const [majorFilter, setMajorFilter] = useState<string>('ALL');
   const [subFilter, setSubFilter] = useState<string>('ALL');
+  const [sourceFilter, setSourceFilter] = useState<string>('ALL');
   const [lockFilter, setLockFilter] = useState<LockStatus | 'ALL'>('ALL');
   const [payerFilter, setPayerFilter] = useState<PayerType | 'ALL'>('ALL');
   const [channelFilter, setChannelFilter] = useState<PaymentChannel | 'ALL'>('ALL');
   const [accountFilter, setAccountFilter] = useState<string>('ALL');
 
+  const effectiveCategories = useMemo(
+    () => getEffectiveCategories(settings),
+    [settings]
+  );
+  const effectiveSources = useMemo(
+    () => getEffectivePurchaseSources(settings),
+    [settings]
+  );
+
   const subCategoryOptions = useMemo(() => {
     if (majorFilter === 'ALL') {
-      return [
-        ...MAJOR_CATEGORIES.daily.subCategories,
-        ...MAJOR_CATEGORIES.fixed.subCategories,
-        ...MAJOR_CATEGORIES.durable.subCategories,
-      ];
+      const seen = new Set<string>();
+      const list: string[] = [];
+      for (const cat of effectiveCategories) {
+        for (const s of cat.subCategories) {
+          if (!seen.has(s)) {
+            seen.add(s);
+            list.push(s);
+          }
+        }
+      }
+      return list;
     }
-    return MAJOR_CATEGORIES[majorFilter].subCategories;
-  }, [majorFilter]);
+    return (
+      effectiveCategories.find((c) => c.id === majorFilter)?.subCategories || []
+    );
+  }, [effectiveCategories, majorFilter]);
 
   const filteredExpenses = useMemo(() => {
     return expenses
@@ -92,11 +112,19 @@ export function LedgerView({
         if (selectedMonth !== 'ALL' && getMonthKey(e.date) !== selectedMonth) {
           return false;
         }
-        if (majorFilter !== 'ALL' && e.majorCategory !== majorFilter) {
-          return false;
+        if (majorFilter !== 'ALL') {
+          const expMajorId = e.majorCategoryId || e.majorCategory;
+          if (expMajorId !== majorFilter && e.majorCategory !== majorFilter) {
+            return false;
+          }
         }
         if (subFilter !== 'ALL' && e.subCategory !== subFilter) {
           return false;
+        }
+        if (sourceFilter === 'NONE') {
+          if (e.purchaseSource && e.purchaseSource.trim() !== '') return false;
+        } else if (sourceFilter !== 'ALL') {
+          if ((e.purchaseSource || '') !== sourceFilter) return false;
         }
         if (payerFilter !== 'ALL' && e.payer !== payerFilter) {
           return false;
@@ -115,6 +143,7 @@ export function LedgerView({
           const hit =
             e.title.toLowerCase().includes(q) ||
             e.subCategory.toLowerCase().includes(q) ||
+            (e.purchaseSource && e.purchaseSource.toLowerCase().includes(q)) ||
             (e.notes && e.notes.toLowerCase().includes(q));
           if (!hit) return false;
         }
@@ -126,6 +155,7 @@ export function LedgerView({
     selectedMonth,
     majorFilter,
     subFilter,
+    sourceFilter,
     payerFilter,
     channelFilter,
     accountFilter,
@@ -257,15 +287,17 @@ export function LedgerView({
               aria-label="按支出大类筛选"
               value={majorFilter}
               onChange={(e) => {
-                setMajorFilter(e.target.value as MajorCategory | 'ALL');
+                setMajorFilter(e.target.value);
                 setSubFilter('ALL');
               }}
               className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
             >
-              <option value="ALL">全部三大类</option>
-              <option value="daily">1. 日常消费</option>
-              <option value="fixed">2. 固定及周期性支出</option>
-              <option value="durable">3. 一次性购置及耐用品</option>
+              <option value="ALL">全部支出大类</option>
+              {effectiveCategories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.icon} {cat.shortLabel}
+                </option>
+              ))}
             </select>
 
             <select
@@ -278,6 +310,21 @@ export function LedgerView({
               {subCategoryOptions.map((sub) => (
                 <option key={sub} value={sub}>
                   {sub}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="按购买平台来源筛选"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              className="px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
+            >
+              <option value="ALL">全部购买来源</option>
+              <option value="NONE">无来源</option>
+              {effectiveSources.map((src) => (
+                <option key={src} value={src}>
+                  {src}
                 </option>
               ))}
             </select>
@@ -357,7 +404,7 @@ export function LedgerView({
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredExpenses.map((exp) => {
-                  const meta = MAJOR_CATEGORIES[exp.majorCategory];
+                  const meta = resolveExpenseMajorCategoryMeta(exp, settings);
                   const lockStatus = getLockStatus(exp);
                   const deleteCheck = canDeleteRecord(exp, activePartner);
                   const actorLocked =
@@ -365,6 +412,7 @@ export function LedgerView({
                   const payerLabel = getPayerLabel(exp.payer, settings);
                   const chMeta = getChannelMeta(exp.paymentChannel);
                   const accountLabel = resolveExpenseAccountLabel(exp, settings);
+                  const sourceLabel = getPurchaseSourceLabel(exp.purchaseSource);
 
                   return (
                     <tr key={exp.id} className="hover:bg-slate-50/70">
@@ -373,13 +421,15 @@ export function LedgerView({
                       </td>
                       <td className="py-3 px-4 min-w-[210px]">
                         <div className="font-medium text-slate-900">{exp.title}</div>
-                        <div className="text-xs text-slate-500 mt-0.5">
-                          <span className={meta.textColor}>{meta.label}</span>
-                          <span className="mx-1.5 text-slate-300">·</span>
+                        <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <span className={meta.textColor}>{meta.shortLabel}</span>
+                          <span className="text-slate-300">·</span>
                           <span>{exp.subCategory}</span>
+                          <span className="text-slate-300">·</span>
+                          <span className="text-slate-500">来源：{sourceLabel}</span>
                           {exp.notes && (
                             <>
-                              <span className="mx-1.5 text-slate-300">·</span>
+                              <span className="text-slate-300">·</span>
                               <span className="text-slate-400">{exp.notes}</span>
                             </>
                           )}

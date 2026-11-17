@@ -477,6 +477,20 @@ export default function App() {
     return created;
   };
 
+  const handleUpdateAccount = async (
+    id: string,
+    payload: Omit<PaymentAccount, 'id'>
+  ) => {
+    if (!householdCtx) throw new Error('尚未连接云端账本');
+    const updated = await firestoreLedgerService.updateAccount(
+      householdCtx,
+      id,
+      payload
+    );
+    showToast(`已更新账户「${updated.name}」并同步云端`);
+    return updated;
+  };
+
   const handleDeleteAccount = async (id: string) => {
     if (!householdCtx) return;
     await firestoreLedgerService.deleteAccount(householdCtx, id);
@@ -896,6 +910,7 @@ export default function App() {
               selectedMonth={selectedMonth}
               onSaveBudgets={(budgets) => handleSaveSettings({ budgets })}
               onAddAccount={handleAddAccount}
+              onUpdateAccount={handleUpdateAccount}
               onDeleteAccount={handleDeleteAccount}
             />
           )}
@@ -908,6 +923,7 @@ export default function App() {
               ownerEmail={householdCtx.ownerEmail}
               onSaveSettings={handleSaveSettings}
               onAddAccount={handleAddAccount}
+              onUpdateAccount={handleUpdateAccount}
               onDeleteAccount={handleDeleteAccount}
               onOpenExport={() => setExportModalOpen(true)}
               onClearAll={handleClearAll}

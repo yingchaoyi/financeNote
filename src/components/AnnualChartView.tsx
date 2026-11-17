@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Lock } from 'lucide-react';
 import {
-  MAJOR_CATEGORIES,
   calculateAnnualSummary,
   formatCompactCurrency,
   formatCurrency,
@@ -9,8 +8,10 @@ import {
   getChannelMeta,
   getLockStatus,
   getPayerLabel,
+  getPurchaseSourceLabel,
   getYearKey,
   resolveExpenseAccountLabel,
+  resolveExpenseMajorCategoryMeta,
 } from '../utils/finance';
 import type {
   ExpenseRecord,
@@ -446,6 +447,8 @@ export function AnnualChartView({
                 const payerName = getPayerLabel(item.payer, settings);
                 const chMeta = getChannelMeta(item.paymentChannel);
                 const accLabel = resolveExpenseAccountLabel(item, settings);
+                const majorMeta = resolveExpenseMajorCategoryMeta(item, settings);
+                const sourceLabel = getPurchaseSourceLabel(item.purchaseSource);
                 return (
                   <tr key={item.id} className="hover:bg-slate-50/70">
                     <td className="py-3 px-4 text-xs text-slate-500 font-mono-num whitespace-nowrap">
@@ -460,7 +463,10 @@ export function AnnualChartView({
                       )}
                     </td>
                     <td className="py-3 px-4 text-xs text-amber-700 whitespace-nowrap">
-                      {MAJOR_CATEGORIES.durable.label} · {item.subCategory}
+                      <div>
+                        {majorMeta.shortLabel} · {item.subCategory}
+                      </div>
+                      <div className="text-slate-400 mt-0.5">来源：{sourceLabel}</div>
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
                       <div className="font-medium text-slate-800">
