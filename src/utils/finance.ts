@@ -1,0 +1,1009 @@
+import type {
+  AccountType,
+  BudgetConfig,
+  ExpenseRecord,
+  HouseholdSettings,
+  IncomeRecord,
+  LockState,
+  LockStatus,
+  MajorCategory,
+  PartnerId,
+  PayerType,
+  PaymentAccount,
+  PaymentChannel,
+} from '../types/ledger';
+
+export interface MajorCategoryMeta {
+  id: MajorCategory;
+  icon: string;
+  label: string;
+  shortLabel: string;
+  description: string;
+  color: string;
+  bgTint: string;
+  textColor: string;
+  subCategories: string[];
+}
+
+export const MAJOR_CATEGORIES: Record<MajorCategory, MajorCategoryMeta> = {
+  daily: {
+    id: 'daily',
+    icon: '🛒',
+    label: '日常消费',
+    shortLabel: '日常消费',
+    description: '买菜、外卖、餐饮、水果、零食、纸巾、洗护用品等高频生活消耗',
+    color: '#0D9488',
+    bgTint: 'bg-teal-50',
+    textColor: 'text-teal-700',
+    subCategories: [
+      '买菜生鲜',
+      '外卖简餐',
+      '外出餐饮',
+      '水果零食',
+      '纸巾日化',
+      '洗护个护',
+      '交通出行',
+      '医疗健康',
+      '其他日常',
+    ],
+  },
+  fixed: {
+    id: 'fixed',
+    icon: '🏠',
+    label: '固定及周期性支出',
+    shortLabel: '固定周期',
+    description: '房租、水费、电费、燃气费、物业费、网络费、停车费等周期账单',
+    color: '#4F46E5',
+    bgTint: 'bg-indigo-50',
+    textColor: 'text-indigo-700',
+    subCategories: [
+      '房租',
+      '水费',
+      '电费',
+      '燃气费',
+      '物业管理费',
+      '宽带网络',
+      '停车费',
+      '家庭订阅',
+      '其他固定账单',
+    ],
+  },
+  durable: {
+    id: 'durable',
+    icon: '🛋️',
+    label: '一次性购置及耐用品',
+    shortLabel: '耐用品/一次性',
+    description: '家电、家具、床垫、床架、床上用品、厨房设备等大件或一次性安家支出',
+    color: '#D97706',
+    bgTint: 'bg-amber-50',
+    textColor: 'text-amber-700',
+    subCategories: [
+      '大家电',
+      '小家电',
+      '床垫床架',
+      '床上用品',
+      '客厅家具',
+      '厨房设备',
+      '收纳软装',
+      '搬家安装',
+      '其他耐用品',
+    ],
+  },
+};
+
+export const INCOME_CATEGORIES = [
+  '工资薪金',
+  '住房公积金提取',
+  '奖金津贴',
+  '兼职副业',
+  '押金/退款返还',
+  '其他收入',
+];
+
+export function formatCurrency(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return `¥${safe.toLocaleString('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function formatCompactCurrency(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  if (Math.abs(safe) >= 10000) {
+    return `¥${(safe / 10000).toFixed(2)}万`;
+  }
+  return `¥${safe.toLocaleString('zh-CN', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  })}`;
+}
+
+export function getMonthKey(dateStr: string): string {
+  return dateStr.slice(0, 7);
+}
+
+export function getYearKey(dateStr: string): string {
+  return dateStr.slice(0, 4);
+}
+
+/**
+ * Lock state helpers
+ */
+export function getLockStatus(record: Pick<LockState, 'lockByA' | 'lockByB'>): LockStatus {
+  if (record.lockByA && record.lockByB) return 'dual_locked';
+  if (record.lockByA) return 'locked_A';
+  if (record.lockByB) return 'locked_B';
+  return 'unlocked';
+}
+
+export function isDualLocked(record: Pick<LockState, 'lockByA' | 'lockByB'>): boolean {
+  return Boolean(record.lockByA && record.lockByB);
+}
+
+export function canDeleteRecord(
+  record: Pick<LockState, 'lockByA' | 'lockByB'>,
+  actor: PartnerId
+): { allowed: boolean; reason?: string } {
+  if (record.lockByA && record.lockByB) {
+    return {
+      allowed: false,
+      reason: '该记录已由双方确认上锁，禁止任何一方单方面删除。请先发起双人协同解锁。',
+    };
+  }
+  if (record.lockByA && actor !== 'A') {
+    return {
+      allowed: false,
+      reason: '该记录已由付款方 A 锁定防止误删，需由其解锁或双方共同解锁后删除。',
+    };
+  }
+  if (record.lockByB && actor !== 'B') {
+    return {
+      allowed: false,
+      reason: '该记录已由付款方 B 锁定防止误删，需由其解锁或双方共同解锁后删除。',
+    };
+  }
+  if (record.lockByA || record.lockByB) {
+    return {
+      allowed: false,
+      reason: '该记录处于单方锁定保护状态，请先解除锁定后再删除。',
+    };
+  }
+  return { allowed: true };
+}
+
+export function canUnilateralUnlock(
+  record: Pick<LockState, 'lockByA' | 'lockByB'>,
+  actor: PartnerId
+): { allowed: boolean; requiresDualUnlock: boolean; reason?: string } {
+  if (record.lockByA && record.lockByB) {
+    return {
+      allowed: false,
+      requiresDualUnlock: true,
+      reason: '双方已确认上锁，必须经双方共同验证后方可解锁。',
+    };
+  }
+  if (record.lockByA && actor === 'A') {
+    return { allowed: true, requiresDualUnlock: false };
+  }
+  if (record.lockByB && actor === 'B') {
+    return { allowed: true, requiresDualUnlock: false };
+  }
+  return {
+    allowed: false,
+    requiresDualUnlock: false,
+    reason: '仅锁定本人可解除单方锁定。',
+  };
+}
+
+export interface PaymentChannelMeta {
+  id: PaymentChannel;
+  label: string;
+  icon: string;
+}
+
+export const PAYMENT_CHANNELS: PaymentChannelMeta[] = [
+  { id: 'wechat', label: '微信支付', icon: '💚' },
+  { id: 'alipay', label: '支付宝', icon: '💙' },
+  { id: 'card_direct', label: '银行卡直付', icon: '💳' },
+  { id: 'unionpay', label: '云闪付', icon: '📱' },
+  { id: 'cash', label: '现金', icon: '💵' },
+  { id: 'other', label: '其他方式', icon: '🧾' },
+];
+
+export const ACCOUNT_TYPES: Array<{ id: AccountType; label: string; icon: string }> = [
+  { id: 'credit_card', label: '信用卡', icon: '💳' },
+  { id: 'debit_card', label: '储蓄卡', icon: '🏦' },
+  { id: 'shared_account', label: '共同账户', icon: '🤝' },
+  { id: 'other', label: '其他账户', icon: '🪪' },
+];
+
+export function getChannelMeta(channel?: PaymentChannel): PaymentChannelMeta {
+  return (
+    PAYMENT_CHANNELS.find((c) => c.id === channel) || {
+      id: 'other',
+      label: '未指定渠道',
+      icon: '🧾',
+    }
+  );
+}
+
+export function getAccountTypeMeta(accountType?: AccountType): {
+  id: AccountType;
+  label: string;
+  icon: string;
+} {
+  return (
+    ACCOUNT_TYPES.find((t) => t.id === accountType) || {
+      id: 'other',
+      label: '其他账户',
+      icon: '🪪',
+    }
+  );
+}
+
+export function getPayerLabel(payer: PayerType, settings: HouseholdSettings): string {
+  if (payer === 'A') return settings.partnerA.name;
+  if (payer === 'B') return settings.partnerB.name;
+  return '共同账户';
+}
+
+export function formatAccountDisplay(
+  account: PaymentAccount,
+  settings: HouseholdSettings
+): string {
+  const ownerLabel = getPayerLabel(account.owner, settings);
+  const tail = account.lastFour ? ` (尾号${account.lastFour})` : '';
+  return `${account.name}${tail} · ${ownerLabel}`;
+}
+
+export function resolveExpenseAccountLabel(
+  exp: Pick<ExpenseRecord, 'accountId' | 'accountLabelSnapshot'>,
+  settings: HouseholdSettings
+): string {
+  if (exp.accountId) {
+    const matched = settings.accounts.find((a) => a.id === exp.accountId);
+    if (matched) return formatAccountDisplay(matched, settings);
+  }
+  return exp.accountLabelSnapshot || '未绑定银行卡/账户';
+}
+
+export interface PaymentSummary {
+  totalExpense: number;
+  paidByA: number;
+  paidByB: number;
+  paidByShared: number;
+  byChannel: Array<{
+    channel: PaymentChannel;
+    label: string;
+    icon: string;
+    amount: number;
+    count: number;
+  }>;
+  byAccount: Array<{
+    accountId: string;
+    accountName: string;
+    accountTypeLabel: string;
+    icon: string;
+    owner: PayerType;
+    amount: number;
+    count: number;
+  }>;
+}
+
+export function calculatePaymentSummary(
+  expenses: ExpenseRecord[],
+  accounts: PaymentAccount[] = []
+): PaymentSummary {
+  let totalExpense = 0;
+  let paidByA = 0;
+  let paidByB = 0;
+  let paidByShared = 0;
+
+  const channelMap = new Map<
+    PaymentChannel,
+    { channel: PaymentChannel; label: string; icon: string; amount: number; count: number }
+  >();
+  const accountMap = new Map<
+    string,
+    {
+      accountId: string;
+      accountName: string;
+      accountTypeLabel: string;
+      icon: string;
+      owner: PayerType;
+      amount: number;
+      count: number;
+    }
+  >();
+
+  for (const item of expenses) {
+    const amount = Number(item.amount) || 0;
+    totalExpense += amount;
+
+    if (item.payer === 'A') paidByA += amount;
+    else if (item.payer === 'B') paidByB += amount;
+    else paidByShared += amount;
+
+    const ch = item.paymentChannel || 'other';
+    const chMeta = getChannelMeta(ch);
+    const existingCh = channelMap.get(ch);
+    if (existingCh) {
+      existingCh.amount = roundCents(existingCh.amount + amount);
+      existingCh.count += 1;
+    } else {
+      channelMap.set(ch, {
+        channel: ch,
+        label: chMeta.label,
+        icon: chMeta.icon,
+        amount: roundCents(amount),
+        count: 1,
+      });
+    }
+
+    const matchedAcc = item.accountId
+      ? accounts.find((a) => a.id === item.accountId)
+      : undefined;
+    const accKey = matchedAcc?.id || item.accountId || item.accountLabelSnapshot || '__unbound__';
+    const accName = matchedAcc
+      ? matchedAcc.lastFour
+        ? `${matchedAcc.name} (${matchedAcc.lastFour})`
+        : matchedAcc.name
+      : item.accountLabelSnapshot || '未指定银行卡/账户';
+    const typeMeta = matchedAcc
+      ? getAccountTypeMeta(matchedAcc.accountType)
+      : { label: '直接渠道', icon: '🧾' };
+    const existingAcc = accountMap.get(accKey);
+    if (existingAcc) {
+      existingAcc.amount = roundCents(existingAcc.amount + amount);
+      existingAcc.count += 1;
+    } else {
+      accountMap.set(accKey, {
+        accountId: accKey,
+        accountName: accName,
+        accountTypeLabel: typeMeta.label,
+        icon: typeMeta.icon,
+        owner: matchedAcc?.owner || item.payer,
+        amount: roundCents(amount),
+        count: 1,
+      });
+    }
+  }
+
+  return {
+    totalExpense: roundCents(totalExpense),
+    paidByA: roundCents(paidByA),
+    paidByB: roundCents(paidByB),
+    paidByShared: roundCents(paidByShared),
+    byChannel: Array.from(channelMap.values()).sort((a, b) => b.amount - a.amount),
+    byAccount: Array.from(accountMap.values()).sort((a, b) => b.amount - a.amount),
+  };
+}
+
+export interface PeriodSummary {
+  monthKey: string;
+  dailyTotal: number;
+  fixedTotal: number;
+  /**
+   * True Routine Living Cost = dailyTotal + fixedTotal.
+   * Explicitly EXCLUDES one-time durable goods so mattress/appliance purchases
+   * never inflate routine monthly living cost.
+   */
+  routineLivingTotal: number;
+  durableTotal: number;
+  grandTotalOutflow: number;
+  incomeTotal: number;
+  routineNetSavings: number; // incomeTotal - routineLivingTotal
+  totalNetSavings: number; // incomeTotal - grandTotalOutflow
+  savingsRate: number; // 0..100 based on grand outflow when income > 0
+  routineSavingsRate: number; // 0..100 excluding durable spikes
+  dailyBudget: number;
+  fixedBudget: number;
+  routineBudget: number;
+  dailyBudgetRatio: number;
+  fixedBudgetRatio: number;
+  routineBudgetRatio: number;
+  subCategoryTotals: Array<{
+    majorCategory: MajorCategory;
+    subCategory: string;
+    amount: number;
+    count: number;
+  }>;
+  paymentSummary: PaymentSummary;
+  lockedCount: number;
+  dualLockedCount: number;
+  itemCount: number;
+}
+
+export function getMonthBudgets(
+  budgets: BudgetConfig,
+  monthKey: string
+): { dailyBudget: number; fixedBudget: number; routineBudget: number } {
+  const override = budgets.monthlyOverrides?.[monthKey];
+  const dailyBudget = override?.dailyBudget ?? budgets.dailyBudget;
+  const fixedBudget = override?.fixedBudget ?? budgets.fixedBudget;
+  return {
+    dailyBudget,
+    fixedBudget,
+    routineBudget: dailyBudget + fixedBudget,
+  };
+}
+
+export function calculatePeriodSummary(
+  expenses: ExpenseRecord[],
+  incomes: IncomeRecord[],
+  budgets: BudgetConfig,
+  monthKey: string, // 'YYYY-MM' or 'ALL'
+  accounts: PaymentAccount[] = []
+): PeriodSummary {
+  const filteredExpenses =
+    monthKey === 'ALL'
+      ? expenses
+      : expenses.filter((e) => getMonthKey(e.date) === monthKey);
+  const filteredIncomes =
+    monthKey === 'ALL'
+      ? incomes
+      : incomes.filter((i) => getMonthKey(i.date) === monthKey);
+
+  let dailyTotal = 0;
+  let fixedTotal = 0;
+  let durableTotal = 0;
+  let lockedCount = 0;
+  let dualLockedCount = 0;
+
+  const subMap = new Map<
+    string,
+    { majorCategory: MajorCategory; subCategory: string; amount: number; count: number }
+  >();
+
+  for (const exp of filteredExpenses) {
+    const amount = Number(exp.amount) || 0;
+    if (exp.majorCategory === 'daily') dailyTotal += amount;
+    else if (exp.majorCategory === 'fixed') fixedTotal += amount;
+    else if (exp.majorCategory === 'durable') durableTotal += amount;
+
+    if (exp.lockByA || exp.lockByB) lockedCount += 1;
+    if (exp.lockByA && exp.lockByB) dualLockedCount += 1;
+
+    const key = `${exp.majorCategory}::${exp.subCategory}`;
+    const existing = subMap.get(key);
+    if (existing) {
+      existing.amount = roundCents(existing.amount + amount);
+      existing.count += 1;
+    } else {
+      subMap.set(key, {
+        majorCategory: exp.majorCategory,
+        subCategory: exp.subCategory,
+        amount: roundCents(amount),
+        count: 1,
+      });
+    }
+  }
+
+  let incomeTotal = 0;
+  for (const inc of filteredIncomes) {
+    incomeTotal += Number(inc.amount) || 0;
+  }
+
+  dailyTotal = roundCents(dailyTotal);
+  fixedTotal = roundCents(fixedTotal);
+  durableTotal = roundCents(durableTotal);
+  incomeTotal = roundCents(incomeTotal);
+
+  const routineLivingTotal = roundCents(dailyTotal + fixedTotal);
+  const grandTotalOutflow = roundCents(routineLivingTotal + durableTotal);
+  const routineNetSavings = roundCents(incomeTotal - routineLivingTotal);
+  const totalNetSavings = roundCents(incomeTotal - grandTotalOutflow);
+
+  const monthCount =
+    monthKey === 'ALL'
+      ? Math.max(
+          1,
+          new Set([
+            ...filteredExpenses.map((e) => getMonthKey(e.date)),
+            ...filteredIncomes.map((i) => getMonthKey(i.date)),
+          ]).size
+        )
+      : 1;
+
+  const baseBudgets = getMonthBudgets(
+    budgets,
+    monthKey === 'ALL' ? '' : monthKey
+  );
+  const dailyBudget = roundCents(baseBudgets.dailyBudget * monthCount);
+  const fixedBudget = roundCents(baseBudgets.fixedBudget * monthCount);
+  const routineBudget = roundCents(dailyBudget + fixedBudget);
+
+  return {
+    monthKey,
+    dailyTotal,
+    fixedTotal,
+    routineLivingTotal,
+    durableTotal,
+    grandTotalOutflow,
+    incomeTotal,
+    routineNetSavings,
+    totalNetSavings,
+    savingsRate:
+      incomeTotal > 0 ? Math.round((totalNetSavings / incomeTotal) * 1000) / 10 : 0,
+    routineSavingsRate:
+      incomeTotal > 0 ? Math.round((routineNetSavings / incomeTotal) * 1000) / 10 : 0,
+    dailyBudget,
+    fixedBudget,
+    routineBudget,
+    dailyBudgetRatio: dailyBudget > 0 ? dailyTotal / dailyBudget : 0,
+    fixedBudgetRatio: fixedBudget > 0 ? fixedTotal / fixedBudget : 0,
+    routineBudgetRatio: routineBudget > 0 ? routineLivingTotal / routineBudget : 0,
+    subCategoryTotals: Array.from(subMap.values()).sort((a, b) => b.amount - a.amount),
+    paymentSummary: calculatePaymentSummary(filteredExpenses, accounts),
+    lockedCount,
+    dualLockedCount,
+    itemCount: filteredExpenses.length,
+  };
+}
+
+export interface AnnualMonthPoint {
+  month: string; // 'YYYY-MM'
+  monthLabel: string; // '1月'..'12月'
+  daily: number;
+  fixed: number;
+  routine: number; // daily + fixed
+  durable: number;
+  total: number;
+  income: number;
+  hasActivity: boolean;
+}
+
+export interface AnnualSummary {
+  year: string;
+  months: AnnualMonthPoint[];
+  activeMonthCount: number;
+  totalDaily: number;
+  totalFixed: number;
+  totalRoutine: number;
+  totalDurable: number;
+  totalOutflow: number;
+  totalIncome: number;
+  avgMonthlyRoutine: number; // Average of active months EXCLUDING durables
+  avgMonthlyDaily: number;
+  avgMonthlyTotalWithDurables: number;
+  peakRoutineMonth: AnnualMonthPoint | null;
+  peakDurableMonth: AnnualMonthPoint | null;
+}
+
+export function calculateAnnualSummary(
+  expenses: ExpenseRecord[],
+  incomes: IncomeRecord[],
+  year: string
+): AnnualSummary {
+  const months: AnnualMonthPoint[] = Array.from({ length: 12 }, (_, idx) => {
+    const mm = String(idx + 1).padStart(2, '0');
+    return {
+      month: `${year}-${mm}`,
+      monthLabel: `${idx + 1}月`,
+      daily: 0,
+      fixed: 0,
+      routine: 0,
+      durable: 0,
+      total: 0,
+      income: 0,
+      hasActivity: false,
+    };
+  });
+
+  for (const exp of expenses) {
+    if (getYearKey(exp.date) !== year) continue;
+    const monthIndex = Number(exp.date.slice(5, 7)) - 1;
+    if (monthIndex < 0 || monthIndex > 11) continue;
+    const bucket = months[monthIndex];
+    const amt = Number(exp.amount) || 0;
+    if (exp.majorCategory === 'daily') bucket.daily += amt;
+    else if (exp.majorCategory === 'fixed') bucket.fixed += amt;
+    else if (exp.majorCategory === 'durable') bucket.durable += amt;
+    bucket.hasActivity = true;
+  }
+
+  for (const inc of incomes) {
+    if (getYearKey(inc.date) !== year) continue;
+    const monthIndex = Number(inc.date.slice(5, 7)) - 1;
+    if (monthIndex < 0 || monthIndex > 11) continue;
+    const bucket = months[monthIndex];
+    bucket.income += Number(inc.amount) || 0;
+    bucket.hasActivity = true;
+  }
+
+  let totalDaily = 0;
+  let totalFixed = 0;
+  let totalDurable = 0;
+  let totalIncome = 0;
+  let activeMonths: AnnualMonthPoint[] = [];
+
+  for (const m of months) {
+    m.daily = roundCents(m.daily);
+    m.fixed = roundCents(m.fixed);
+    m.durable = roundCents(m.durable);
+    m.routine = roundCents(m.daily + m.fixed);
+    m.total = roundCents(m.routine + m.durable);
+    m.income = roundCents(m.income);
+
+    totalDaily += m.daily;
+    totalFixed += m.fixed;
+    totalDurable += m.durable;
+    totalIncome += m.income;
+    if (m.total > 0 || m.income > 0) {
+      activeMonths.push(m);
+    }
+  }
+
+  totalDaily = roundCents(totalDaily);
+  totalFixed = roundCents(totalFixed);
+  totalDurable = roundCents(totalDurable);
+  const totalRoutine = roundCents(totalDaily + totalFixed);
+  const totalOutflow = roundCents(totalRoutine + totalDurable);
+  totalIncome = roundCents(totalIncome);
+
+  const activeCount = Math.max(1, activeMonths.length);
+  const avgMonthlyRoutine =
+    activeMonths.length > 0 ? roundCents(totalRoutine / activeCount) : 0;
+  const avgMonthlyDaily =
+    activeMonths.length > 0 ? roundCents(totalDaily / activeCount) : 0;
+  const avgMonthlyTotalWithDurables =
+    activeMonths.length > 0 ? roundCents(totalOutflow / activeCount) : 0;
+
+  const peakRoutineMonth =
+    activeMonths.length > 0
+      ? activeMonths.reduce((best, cur) => (cur.routine > best.routine ? cur : best))
+      : null;
+
+  const peakDurableMonth =
+    activeMonths.some((m) => m.durable > 0)
+      ? activeMonths.reduce((best, cur) => (cur.durable > best.durable ? cur : best))
+      : null;
+
+  return {
+    year,
+    months,
+    activeMonthCount: activeMonths.length,
+    totalDaily,
+    totalFixed,
+    totalRoutine,
+    totalDurable,
+    totalOutflow,
+    totalIncome,
+    avgMonthlyRoutine,
+    avgMonthlyDaily,
+    avgMonthlyTotalWithDurables,
+    peakRoutineMonth,
+    peakDurableMonth,
+  };
+}
+
+export type ExportGranularity = 'day' | 'week' | 'month' | 'year' | 'custom' | 'all';
+
+export const SUBCATEGORY_ICONS: Record<string, string> = {
+  买菜生鲜: '🥬',
+  外卖简餐: '🍱',
+  外出餐饮: '🍽️',
+  水果零食: '🍎',
+  纸巾日化: '🧻',
+  洗护个护: '🧴',
+  交通出行: '🚇',
+  医疗健康: '💊',
+  其他日常: '🛒',
+  房租: '🏠',
+  水费: '💧',
+  电费: '⚡',
+  燃气费: '🔥',
+  物业管理费: '🏢',
+  宽带网络: '🌐',
+  停车费: '🅿️',
+  家庭订阅: '📺',
+  其他固定账单: '📄',
+  大家电: '🧊',
+  小家电: '🔌',
+  床垫床架: '🛏️',
+  床上用品: '🛌',
+  客厅家具: '🛋️',
+  厨房设备: '🍳',
+  收纳软装: '📦',
+  搬家安装: '🚚',
+  其他耐用品: '🪑',
+};
+
+export function getExpenseIcon(exp: Pick<ExpenseRecord, 'majorCategory' | 'subCategory'>): string {
+  return SUBCATEGORY_ICONS[exp.subCategory] || MAJOR_CATEGORIES[exp.majorCategory].icon;
+}
+
+export function getLockIcon(record: Pick<LockState, 'lockByA' | 'lockByB'>): string {
+  if (record.lockByA && record.lockByB) return '🔒';
+  if (record.lockByA || record.lockByB) return '🔐';
+  return '🔓';
+}
+
+export function getWeekdayLabel(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const names = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  return names[dt.getUTCDay()] || '';
+}
+
+/**
+ * Compute ISO week string 'YYYY-Www' for a YYYY-MM-DD date string
+ */
+export function getIsoWeekKey(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dayNum = dt.getUTCDay() || 7;
+  dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((dt.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+/**
+ * Given 'YYYY-Www', returns Monday..Sunday bounds ['YYYY-MM-DD', 'YYYY-MM-DD']
+ */
+export function getWeekRange(weekKey: string): { start: string; end: string } | null {
+  const match = /^(\d{4})-W(\d{2})$/.exec(weekKey);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const week = Number(match[2]);
+  if (week < 1 || week > 53) return null;
+
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const jan4Day = jan4.getUTCDay() || 7;
+  const mondayWeek1 = new Date(jan4.getTime());
+  mondayWeek1.setUTCDate(jan4.getUTCDate() - (jan4Day - 1));
+
+  const monday = new Date(mondayWeek1.getTime());
+  monday.setUTCDate(mondayWeek1.getUTCDate() + (week - 1) * 7);
+
+  const sunday = new Date(monday.getTime());
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+
+  return {
+    start: monday.toISOString().slice(0, 10),
+    end: sunday.toISOString().slice(0, 10),
+  };
+}
+
+export function parseCustomDateRange(
+  target: string
+): { start: string; end: string } | null {
+  const parts = target.split(/[~/,]/).map((s) => s.trim());
+  if (parts.length !== 2) return null;
+  const [rawStart, rawEnd] = parts;
+  const isoRegex = /^\d{4}-\d{2}-\d{2}$/;
+  if (!isoRegex.test(rawStart) || !isoRegex.test(rawEnd)) return null;
+  return rawStart <= rawEnd
+    ? { start: rawStart, end: rawEnd }
+    : { start: rawEnd, end: rawStart };
+}
+
+export function filterExpensesByGranularity(
+  expenses: ExpenseRecord[],
+  granularity: ExportGranularity,
+  target: string
+): ExpenseRecord[] {
+  return expenses
+    .filter((e) => {
+      if (granularity === 'all') return true;
+      if (granularity === 'day') return e.date === target;
+      if (granularity === 'week') {
+        const range = getWeekRange(target);
+        if (!range) return getIsoWeekKey(e.date) === target;
+        return e.date >= range.start && e.date <= range.end;
+      }
+      if (granularity === 'month') return getMonthKey(e.date) === target;
+      if (granularity === 'year') return getYearKey(e.date) === target;
+      if (granularity === 'custom') {
+        const range = parseCustomDateRange(target);
+        if (!range) return true;
+        return e.date >= range.start && e.date <= range.end;
+      }
+      return true;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function filterIncomesByGranularity(
+  incomes: IncomeRecord[],
+  granularity: ExportGranularity,
+  target: string
+): IncomeRecord[] {
+  return incomes
+    .filter((i) => {
+      if (granularity === 'all') return true;
+      if (granularity === 'day') return i.date === target;
+      if (granularity === 'week') {
+        const range = getWeekRange(target);
+        if (!range) return getIsoWeekKey(i.date) === target;
+        return i.date >= range.start && i.date <= range.end;
+      }
+      if (granularity === 'month') return getMonthKey(i.date) === target;
+      if (granularity === 'year') return getYearKey(i.date) === target;
+      if (granularity === 'custom') {
+        const range = parseCustomDateRange(target);
+        if (!range) return true;
+        return i.date >= range.start && i.date <= range.end;
+      }
+      return true;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function getPeriodLabel(granularity: ExportGranularity, target: string): string {
+  if (granularity === 'day') return `每日 (${target})`;
+  if (granularity === 'week') {
+    const range = getWeekRange(target);
+    return range ? `星期 (${target} · ${range.start} 至 ${range.end})` : `星期 (${target})`;
+  }
+  if (granularity === 'month') return `月份 (${target})`;
+  if (granularity === 'year') return `年度 (${target}年)`;
+  if (granularity === 'custom') {
+    const range = parseCustomDateRange(target);
+    return range ? `自定义周期 (${range.start} 至 ${range.end})` : '自定义周期';
+  }
+  return '起租至今全部';
+}
+
+export function getAvailableMonths(
+  expenses: ExpenseRecord[],
+  incomes: IncomeRecord[],
+  moveInDate?: string
+): string[] {
+  const set = new Set<string>();
+  set.add(new Date().toISOString().slice(0, 7));
+  for (const e of expenses) set.add(getMonthKey(e.date));
+  for (const i of incomes) set.add(getMonthKey(i.date));
+  if (moveInDate && moveInDate.length >= 7) {
+    set.add(getMonthKey(moveInDate));
+  }
+  return Array.from(set).sort((a, b) => b.localeCompare(a));
+}
+
+export function getAvailableYears(
+  expenses: ExpenseRecord[],
+  incomes: IncomeRecord[]
+): string[] {
+  const set = new Set<string>();
+  set.add(String(new Date().getFullYear()));
+  for (const e of expenses) set.add(getYearKey(e.date));
+  for (const i of incomes) set.add(getYearKey(i.date));
+  return Array.from(set).sort((a, b) => b.localeCompare(a));
+}
+
+export function generateExpensesCsv(
+  expenses: ExpenseRecord[],
+  settings: HouseholdSettings,
+  options?: {
+    incomes?: IncomeRecord[];
+    periodLabel?: string;
+  }
+): string {
+  const incomes = options?.incomes || [];
+  const periodLabel = options?.periodLabel || '全部消费记录';
+
+  const dailyTotal = roundCents(
+    expenses
+      .filter((e) => e.majorCategory === 'daily')
+      .reduce((s, e) => s + e.amount, 0)
+  );
+  const fixedTotal = roundCents(
+    expenses
+      .filter((e) => e.majorCategory === 'fixed')
+      .reduce((s, e) => s + e.amount, 0)
+  );
+  const durableTotal = roundCents(
+    expenses
+      .filter((e) => e.majorCategory === 'durable')
+      .reduce((s, e) => s + e.amount, 0)
+  );
+  const routineTotal = roundCents(dailyTotal + fixedTotal);
+  const grandTotal = roundCents(routineTotal + durableTotal);
+  const incomeTotal = roundCents(incomes.reduce((s, i) => s + i.amount, 0));
+  const paymentSummary = calculatePaymentSummary(expenses, settings.accounts);
+
+  const escape = (val: string | number) => {
+    const str = String(val ?? '');
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const summaryRows: Array<Array<string | number>> = [
+    ['📊 账本导出汇总', settings.householdName, '统计范围', periodLabel],
+    [
+      '🛒 日常消费合计',
+      dailyTotal.toFixed(2),
+      '🏠 固定周期合计',
+      fixedTotal.toFixed(2),
+      '📌 日常维持合计(不含耐用品)',
+      routineTotal.toFixed(2),
+    ],
+    [
+      '🛋️ 一次性耐用品合计',
+      durableTotal.toFixed(2),
+      '💳 总支出合计',
+      grandTotal.toFixed(2),
+      '💰 周期收入合计',
+      incomeTotal.toFixed(2),
+    ],
+    [
+      `${settings.partnerA.name} 支付`,
+      paymentSummary.paidByA.toFixed(2),
+      `${settings.partnerB.name} 支付`,
+      paymentSummary.paidByB.toFixed(2),
+      '共同账户支付',
+      paymentSummary.paidByShared.toFixed(2),
+    ],
+    [],
+  ];
+
+  const headers = [
+    '图标',
+    '日期',
+    '星期',
+    '消费项目',
+    '一级分类',
+    '细分分类',
+    '金额(元)',
+    '付款人',
+    '支付渠道',
+    '付款账户(含归属)',
+    '锁定图标',
+    `${settings.partnerA.name}锁定`,
+    `${settings.partnerB.name}锁定`,
+    '锁定状态',
+    '备注',
+  ];
+
+  const rows = expenses.map((e) => {
+    const icon = getExpenseIcon(e);
+    const lockIcon = getLockIcon(e);
+    const payerLabel = getPayerLabel(e.payer, settings);
+    const chMeta = getChannelMeta(e.paymentChannel);
+    const accountLabel = resolveExpenseAccountLabel(e, settings);
+    const lockLabel =
+      e.lockByA && e.lockByB
+        ? '双方确认锁定'
+        : e.lockByA
+          ? `${settings.partnerA.name}单方锁定`
+          : e.lockByB
+            ? `${settings.partnerB.name}单方锁定`
+            : '未锁定';
+
+    return [
+      icon,
+      e.date,
+      getWeekdayLabel(e.date),
+      e.title,
+      `${MAJOR_CATEGORIES[e.majorCategory].icon} ${MAJOR_CATEGORIES[e.majorCategory].label}`,
+      `${icon} ${e.subCategory}`,
+      e.amount.toFixed(2),
+      payerLabel,
+      `${chMeta.icon} ${chMeta.label}`,
+      accountLabel,
+      lockIcon,
+      e.lockByA ? '是' : '否',
+      e.lockByB ? '是' : '否',
+      `${lockIcon} ${lockLabel}`,
+      e.notes || '',
+    ];
+  });
+
+  const allLines = [
+    ...summaryRows.map((r) => r.map(escape).join(',')),
+    headers.map(escape).join(','),
+    ...rows.map((r) => r.map(escape).join(',')),
+  ];
+
+  return '\uFEFF' + allLines.join('\n');
+}
+
+function roundCents(val: number): number {
+  return Math.round((val + Number.EPSILON) * 100) / 100;
+}

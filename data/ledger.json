@@ -1,0 +1,25 @@
+{
+  "settings": {
+    "householdName": "栖居小筑 · 租房共居账本",
+    "moveInDate": "2026-11-17",
+    "partnerA": {
+      "id": "A",
+      "name": "林屿 (我)",
+      "pin": ""
+    },
+    "partnerB": {
+      "id": "B",
+      "name": "苏禾 (爱人)",
+      "pin": ""
+    },
+    "accounts": [],
+    "budgets": {
+      "dailyBudget": 3200,
+      "fixedBudget": 5000,
+      "durableAnnualBudget": 25000,
+      "monthlyOverrides": {}
+    }
+  },
+  "expenses": [],
+  "incomes": []
+}

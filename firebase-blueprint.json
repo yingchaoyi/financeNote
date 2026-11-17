@@ -1,0 +1,364 @@
+{
+  "entities": {
+    "Household": {
+      "title": "Household",
+      "description": "Shared co-living household ledger settings, partner profiles, budgets, and member allowlist.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the household creator/owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partnerEmail": {
+          "type": "string",
+          "description": "Optional verified Google email of the co-living partner for shared access.",
+          "maxLength": 120
+        },
+        "memberEmails": {
+          "type": "array",
+          "description": "Bounded list (max 2) of verified member emails allowed to read/write this household."
+        },
+        "householdName": {
+          "type": "string",
+          "description": "Display name of the co-living ledger.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "moveInDate": {
+          "type": "string",
+          "description": "Lease/co-living start date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "partnerAName": {
+          "type": "string",
+          "description": "Display name for Partner A.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "partnerAPin": {
+          "type": "string",
+          "description": "Optional dual-unlock PIN for Partner A.",
+          "maxLength": 20
+        },
+        "partnerBName": {
+          "type": "string",
+          "description": "Display name for Partner B.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "partnerBPin": {
+          "type": "string",
+          "description": "Optional dual-unlock PIN for Partner B.",
+          "maxLength": 20
+        },
+        "dailyBudget": {
+          "type": "number",
+          "description": "Monthly budget for routine daily living expenses."
+        },
+        "fixedBudget": {
+          "type": "number",
+          "description": "Monthly budget for fixed and recurring bills."
+        },
+        "durableAnnualBudget": {
+          "type": "number",
+          "description": "Annual budget for one-time durable goods and appliances."
+        },
+        "monthlyOverrides": {
+          "type": "object",
+          "description": "Optional per-month budget overrides keyed by YYYY-MM."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "partnerEmail",
+        "memberEmails",
+        "householdName",
+        "moveInDate",
+        "partnerAName",
+        "partnerAPin",
+        "partnerBName",
+        "partnerBPin",
+        "dailyBudget",
+        "fixedBudget",
+        "durableAnnualBudget",
+        "monthlyOverrides",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentAccount": {
+      "title": "PaymentAccount",
+      "description": "Registered payment card or shared account with explicit owner attribution.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberEmails": {
+          "type": "array",
+          "description": "Bounded list (max 2) of household member emails."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["credit_card", "debit_card", "shared_account", "other"]
+        },
+        "owner": {
+          "type": "string",
+          "enum": ["A", "B", "shared"]
+        },
+        "lastFour": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "memberEmails",
+        "name",
+        "accountType",
+        "owner",
+        "lastFour",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Individual co-living expense classified under daily, fixed, or durable with dual-lock state.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberEmails": {
+          "type": "array",
+          "description": "Bounded list (max 2) of household member emails."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "majorCategory": {
+          "type": "string",
+          "enum": ["daily", "fixed", "durable"]
+        },
+        "subCategory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "amount": {
+          "type": "number"
+        },
+        "payer": {
+          "type": "string",
+          "enum": ["A", "B", "shared"]
+        },
+        "paymentChannel": {
+          "type": "string",
+          "enum": ["wechat", "alipay", "card_direct", "unionpay", "cash", "other"]
+        },
+        "accountId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "accountLabelSnapshot": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lockByA": {
+          "type": "boolean"
+        },
+        "lockByB": {
+          "type": "boolean"
+        },
+        "lockedAtA": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lockedAtB": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdBy": {
+          "type": "string",
+          "enum": ["A", "B"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "memberEmails",
+        "date",
+        "title",
+        "majorCategory",
+        "subCategory",
+        "amount",
+        "payer",
+        "paymentChannel",
+        "accountId",
+        "accountLabelSnapshot",
+        "notes",
+        "lockByA",
+        "lockByB",
+        "lockedAtA",
+        "lockedAtB",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IncomeRecord": {
+      "title": "IncomeRecord",
+      "description": "Household income entry with dual-lock protection.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberEmails": {
+          "type": "array",
+          "description": "Bounded list (max 2) of household member emails."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "amount": {
+          "type": "number"
+        },
+        "recipient": {
+          "type": "string",
+          "enum": ["A", "B", "shared"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lockByA": {
+          "type": "boolean"
+        },
+        "lockByB": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "enum": ["A", "B"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "memberEmails",
+        "date",
+        "title",
+        "category",
+        "amount",
+        "recipient",
+        "notes",
+        "lockByA",
+        "lockByB",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Root household settings and member configuration document."
+    },
+    "/households/{householdId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/PaymentAccount" },
+      "description": "Payment accounts (cards and shared pools) owned by the household."
+    },
+    "/households/{householdId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseRecord" },
+      "description": "Household expense records with three-tier category separation and dual-lock protection."
+    },
+    "/households/{householdId}/incomes/{incomeId}": {
+      "schema": { "$ref": "#/entities/IncomeRecord" },
+      "description": "Household income records with dual-lock protection."
+    }
+  }
+}

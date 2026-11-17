@@ -1,0 +1,241 @@
+import { useState } from 'react';
+import { CreditCard, Plus, Trash2 } from 'lucide-react';
+import { ACCOUNT_TYPES, getAccountTypeMeta, getPayerLabel } from '../utils/finance';
+import type {
+  AccountType,
+  HouseholdSettings,
+  PayerType,
+  PaymentAccount,
+} from '../types/ledger';
+
+interface AccountManagerProps {
+  settings: HouseholdSettings;
+  onAddAccount: (payload: Omit<PaymentAccount, 'id'>) => Promise<PaymentAccount>;
+  onDeleteAccount: (id: string) => Promise<void>;
+}
+
+const PRESET_ACCOUNTS: Array<{
+  name: string;
+  accountType: AccountType;
+}> = [
+  { name: '中国银行信用卡', accountType: 'credit_card' },
+  { name: '中信储蓄卡', accountType: 'debit_card' },
+  { name: '招商银行信用卡', accountType: 'credit_card' },
+  { name: '共同生活储蓄卡', accountType: 'shared_account' },
+];
+
+export function AccountManager({
+  settings,
+  onAddAccount,
+  onDeleteAccount,
+}: AccountManagerProps) {
+  const [name, setName] = useState('');
+  const [accountType, setAccountType] = useState<AccountType>('credit_card');
+  const [owner, setOwner] = useState<PayerType>('A');
+  const [lastFour, setLastFour] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!name.trim()) {
+      setError('请填写账户或银行卡名称。');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onAddAccount({
+        name: name.trim(),
+        accountType,
+        owner,
+        lastFour: lastFour.trim() ? lastFour.trim().slice(-4) : undefined,
+      });
+      setName('');
+      setLastFour('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '添加账户失败');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+      <div>
+        <h2 className="text-base font-semibold text-slate-900">
+          付款账户与银行卡管理
+        </h2>
+        <p className="text-xs text-slate-500 mt-1">
+          记录家庭日常使用的银行卡或共同账户（例如中国银行信用卡、中信储蓄卡），并明确储存账户归属人，记账时可配合微信支付或支付宝直接选用。
+        </p>
+      </div>
+
+      {/* Add Account Form */}
+      <form onSubmit={handleSubmit} className="p-4 bg-slate-50 border border-slate-200 rounded-md space-y-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-500">快速填入常用卡：</span>
+          {PRESET_ACCOUNTS.map((preset) => (
+            <button
+              key={preset.name}
+              type="button"
+              onClick={() => {
+                setName(preset.name);
+                setAccountType(preset.accountType);
+                if (preset.accountType === 'shared_account') {
+                  setOwner('shared');
+                }
+              }}
+              className="px-2 py-1 text-xs bg-white border border-slate-200 rounded hover:border-slate-400 text-slate-700"
+            >
+              {preset.name}
+            </button>
+          ))}
+        </div>
+
+        {error && (
+          <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">
+            {error}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label
+              htmlFor="account-name-input"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              账户 / 银行卡名称
+            </label>
+            <input
+              id="account-name-input"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="如：中国银行信用卡"
+              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="account-type-select"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              账户类型
+            </label>
+            <select
+              id="account-type-select"
+              value={accountType}
+              onChange={(e) => setAccountType(e.target.value as AccountType)}
+              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md"
+            >
+              {ACCOUNT_TYPES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.icon} {t.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="account-owner-select"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              账户归属（谁的账户）
+            </label>
+            <select
+              id="account-owner-select"
+              value={owner}
+              onChange={(e) => setOwner(e.target.value as PayerType)}
+              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md"
+            >
+              <option value="A">{settings.partnerA.name}</option>
+              <option value="B">{settings.partnerB.name}</option>
+              <option value="shared">共同账户</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="account-last4-input"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              卡号后四位（可选）
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="account-last4-input"
+                type="text"
+                maxLength={4}
+                value={lastFour}
+                onChange={(e) => setLastFour(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="如 8821"
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md font-mono-num"
+              />
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{submitting ? '添加中' : '添加账户'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </form>
+
+      {/* Saved Accounts List */}
+      {settings.accounts.length === 0 ? (
+        <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-md">
+          暂未添加银行卡或专属账户。上方可随时添加「中国银行信用卡」「中信储蓄卡」等账户，并在记一笔时直接选用。
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {settings.accounts.map((acc) => {
+            const typeMeta = getAccountTypeMeta(acc.accountType);
+            const ownerLabel = getPayerLabel(acc.owner, settings);
+            return (
+              <div
+                key={acc.id}
+                className="p-3.5 border border-slate-200 rounded-md flex items-start justify-between gap-3 bg-white"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 truncate">
+                    <CreditCard className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="truncate">{acc.name}</span>
+                    {acc.lastFour && (
+                      <span className="text-xs font-normal text-slate-400 font-mono-num">
+                        ({acc.lastFour})
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500 flex items-center gap-2">
+                    <span>
+                      {typeMeta.icon} {typeMeta.label}
+                    </span>
+                    <span className="text-slate-300">·</span>
+                    <span className="text-slate-700 font-medium">
+                      归属：{ownerLabel}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onDeleteAccount(acc.id)}
+                  aria-label={`删除账户 ${acc.name}`}
+                  className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

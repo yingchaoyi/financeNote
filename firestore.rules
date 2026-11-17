@@ -1,0 +1,471 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidEmailList(emails) {
+      return emails is list &&
+        emails.size() >= 1 &&
+        emails.size() <= 2 &&
+        emails[0] is string &&
+        emails[0].size() >= 3 &&
+        emails[0].size() <= 120 &&
+        (emails.size() == 1 || (emails[1] is string && emails[1].size() >= 3 && emails[1].size() <= 120));
+    }
+
+    function isHouseholdMemberData(data) {
+      return isEmailVerified() && (
+        data.ownerUid == request.auth.uid ||
+        (request.auth.token.email is string && request.auth.token.email in data.memberEmails)
+      );
+    }
+
+    function getParentHousehold(householdId) {
+      return get(/databases/$(database)/documents/households/$(householdId)).data;
+    }
+
+    function isParentMember(householdId) {
+      return exists(/databases/$(database)/documents/households/$(householdId)) &&
+        isHouseholdMemberData(getParentHousehold(householdId));
+    }
+
+    // Validation Blueprint: Household
+    function isValidHousehold(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'partnerEmail',
+          'memberEmails',
+          'householdName',
+          'moveInDate',
+          'partnerAName',
+          'partnerAPin',
+          'partnerBName',
+          'partnerBPin',
+          'dailyBudget',
+          'fixedBudget',
+          'durableAnnualBudget',
+          'monthlyOverrides',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'partnerEmail',
+          'memberEmails',
+          'householdName',
+          'moveInDate',
+          'partnerAName',
+          'partnerAPin',
+          'partnerBName',
+          'partnerBPin',
+          'dailyBudget',
+          'fixedBudget',
+          'durableAnnualBudget',
+          'monthlyOverrides',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.partnerEmail is string && data.partnerEmail.size() <= 120 &&
+        isValidEmailList(data.memberEmails) &&
+        data.householdName is string && data.householdName.size() >= 1 && data.householdName.size() <= 80 &&
+        isValidDateStr(data.moveInDate) &&
+        data.partnerAName is string && data.partnerAName.size() >= 1 && data.partnerAName.size() <= 40 &&
+        data.partnerAPin is string && data.partnerAPin.size() <= 20 &&
+        data.partnerBName is string && data.partnerBName.size() >= 1 && data.partnerBName.size() <= 40 &&
+        data.partnerBPin is string && data.partnerBPin.size() <= 20 &&
+        (data.dailyBudget is int || data.dailyBudget is float) && data.dailyBudget >= 0 && data.dailyBudget <= 10000000 &&
+        (data.fixedBudget is int || data.fixedBudget is float) && data.fixedBudget >= 0 && data.fixedBudget <= 10000000 &&
+        (data.durableAnnualBudget is int || data.durableAnnualBudget is float) && data.durableAnnualBudget >= 0 && data.durableAnnualBudget <= 100000000 &&
+        data.monthlyOverrides is map && data.monthlyOverrides.keys().size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PaymentAccount
+    function isValidAccount(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'memberEmails',
+          'name',
+          'accountType',
+          'owner',
+          'lastFour',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'memberEmails',
+          'name',
+          'accountType',
+          'owner',
+          'lastFour',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isValidEmailList(data.memberEmails) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.accountType in ['credit_card', 'debit_card', 'shared_account', 'other'] &&
+        data.owner in ['A', 'B', 'shared'] &&
+        data.lastFour is string && data.lastFour.size() <= 4 &&
+        data.notes is string && data.notes.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ExpenseRecord
+    function isValidExpense(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'memberEmails',
+          'date',
+          'title',
+          'majorCategory',
+          'subCategory',
+          'amount',
+          'payer',
+          'paymentChannel',
+          'accountId',
+          'accountLabelSnapshot',
+          'notes',
+          'lockByA',
+          'lockByB',
+          'lockedAtA',
+          'lockedAtB',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'memberEmails',
+          'date',
+          'title',
+          'majorCategory',
+          'subCategory',
+          'amount',
+          'payer',
+          'paymentChannel',
+          'accountId',
+          'accountLabelSnapshot',
+          'notes',
+          'lockByA',
+          'lockByB',
+          'lockedAtA',
+          'lockedAtB',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isValidEmailList(data.memberEmails) &&
+        isValidDateStr(data.date) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.majorCategory in ['daily', 'fixed', 'durable'] &&
+        data.subCategory is string && data.subCategory.size() >= 1 && data.subCategory.size() <= 40 &&
+        (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000000 &&
+        data.payer in ['A', 'B', 'shared'] &&
+        data.paymentChannel in ['wechat', 'alipay', 'card_direct', 'unionpay', 'cash', 'other'] &&
+        data.accountId is string && data.accountId.size() <= 128 &&
+        data.accountLabelSnapshot is string && data.accountLabelSnapshot.size() <= 120 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.lockByA is bool &&
+        data.lockByB is bool &&
+        data.lockedAtA is string && data.lockedAtA.size() <= 40 &&
+        data.lockedAtB is string && data.lockedAtB.size() <= 40 &&
+        data.createdBy in ['A', 'B'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: IncomeRecord
+    function isValidIncome(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'memberEmails',
+          'date',
+          'title',
+          'category',
+          'amount',
+          'recipient',
+          'notes',
+          'lockByA',
+          'lockByB',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'memberEmails',
+          'date',
+          'title',
+          'category',
+          'amount',
+          'recipient',
+          'notes',
+          'lockByA',
+          'lockByB',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isValidEmailList(data.memberEmails) &&
+        isValidDateStr(data.date) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000000 &&
+        data.recipient in ['A', 'B', 'shared'] &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.lockByA is bool &&
+        data.lockByB is bool &&
+        data.createdBy in ['A', 'B'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /households/{householdId} {
+      // Allow reading own UID household doc even before initial creation (resource == null)
+      allow get: if isEmailVerified() && isValidId(householdId) && (
+        householdId == request.auth.uid ||
+        (resource != null && isHouseholdMemberData(existing()))
+      );
+      allow list: if isHouseholdMemberData(existing());
+
+      allow create: if isEmailVerified() &&
+        isValidId(householdId) &&
+        householdId == request.auth.uid &&
+        isValidHousehold(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isEmailVerified() &&
+        isValidId(householdId) &&
+        isValidHousehold(incoming()) &&
+        isHouseholdMemberData(existing()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Owner updates full settings including partnerEmail / memberEmails / pins
+          (existing().ownerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'partnerEmail',
+              'memberEmails',
+              'householdName',
+              'moveInDate',
+              'partnerAName',
+              'partnerAPin',
+              'partnerBName',
+              'partnerBPin',
+              'dailyBudget',
+              'fixedBudget',
+              'durableAnnualBudget',
+              'monthlyOverrides',
+              'updatedAt'
+            ])) ||
+          // Action 2: Invited partner updates household names, dates, or budgets
+          (request.auth.token.email in existing().memberEmails &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'householdName',
+              'moveInDate',
+              'partnerAName',
+              'partnerBName',
+              'dailyBudget',
+              'fixedBudget',
+              'durableAnnualBudget',
+              'monthlyOverrides',
+              'updatedAt'
+            ]))
+        );
+
+      allow delete: if isEmailVerified() &&
+        isValidId(householdId) &&
+        existing().ownerUid == request.auth.uid;
+
+      match /accounts/{accountId} {
+        allow get: if isValidId(householdId) && isValidId(accountId) && isParentMember(householdId);
+        allow list: if isHouseholdMemberData(existing());
+
+        allow create: if isEmailVerified() &&
+          isValidId(householdId) &&
+          isValidId(accountId) &&
+          isValidAccount(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentMember(householdId) &&
+          incoming().ownerUid == getParentHousehold(householdId).ownerUid;
+
+        allow update: if isEmailVerified() &&
+          isValidId(householdId) &&
+          isValidId(accountId) &&
+          isValidAccount(incoming()) &&
+          isParentMember(householdId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'accountType',
+              'owner',
+              'lastFour',
+              'notes',
+              'updatedAt'
+            ]) ||
+            (existing().ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['memberEmails', 'updatedAt']))
+          );
+
+        allow delete: if isEmailVerified() &&
+          isValidId(householdId) &&
+          isValidId(accountId) &&
+          isParentMember(householdId);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(householdId) && isValidId(expenseId) && isParentMember(householdId);
+        allow list: if isHouseholdMemberData(existing());
+
+        allow create: if isEmailVerified() &&
+          isValidId(householdId) &&
+          isValidId(expenseId) &&
+          isValidExpense(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentMember(householdId) &&
+          incoming().ownerUid == getParentHousehold(householdId).ownerUid;
+
+        allow update: if isEmailVerified() &&
+          isValidId(householdId) &&
+          isValidId(expenseId) &&
+          isValidExpense(incoming()) &&
+          isParentMember(householdId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action 1: Edit expense fields (ONLY when completely unlocked)
+            (!existing().lockByA && !existing().lockByB &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'date',
+                'title',
+                'majorCategory',
+                'subCategory',
+                'amount',
+                'payer',
+                'paymentChannel',
+                'accountId',
+                'accountLabelSnapshot',
+                'notes',
+                'updatedAt'
+              ])) ||
+            // Action 2: Toggle lock or collaborative dual-unlock
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lockByA',
+              'lockByB',
+              'lockedAtA',
+              'lockedAtB',
+              'updatedAt'
+            ]) ||
+            // Action 3: Owner syncs memberEmails
+            (existing().ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['memberEmails', 'updatedAt']))
+          );
+
+        // Locked or dual-locked records CANNOT be deleted directly
+        allow delete: if isEmailVerified() &&
+          isValidId(householdId) &&
+          isValidId(expenseId) &&
+          !existing().lockByA &&
+          !existing().lockByB &&
+          isParentMember(householdId);
+      }
+
+      match /incomes/{incomeId} {
+        allow get: if isValidId(householdId) && isValidId(incomeId) && isParentMember(householdId);
+        allow list: if isHouseholdMemberData(existing());
+
+        allow create: if isEmailVerified() &&
+          isValidId(householdId) &&
+          isValidId(incomeId) &&
+          isValidIncome(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isParentMember(householdId) &&
+          incoming().ownerUid == getParentHousehold(householdId).ownerUid;
+
+        allow update: if isEmailVerified() &&
+          isValidId(householdId) &&
+          isValidId(incomeId) &&
+          isValidIncome(incoming()) &&
+          isParentMember(householdId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action 1: Edit income fields (ONLY when completely unlocked)
+            (!existing().lockByA && !existing().lockByB &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'date',
+                'title',
+                'category',
+                'amount',
+                'recipient',
+                'notes',
+                'updatedAt'
+              ])) ||
+            // Action 2: Lock / dual-unlock toggle
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lockByA',
+              'lockByB',
+              'updatedAt'
+            ]) ||
+            // Action 3: Owner syncs memberEmails
+            (existing().ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['memberEmails', 'updatedAt']))
+          );
+
+        allow delete: if isEmailVerified() &&
+          isValidId(householdId) &&
+          isValidId(incomeId) &&
+          !existing().lockByA &&
+          !existing().lockByB &&
+          isParentMember(householdId);
+      }
+    }
+  }
+}

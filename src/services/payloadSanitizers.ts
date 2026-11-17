@@ -1,0 +1,271 @@
+import type {
+  AccountType,
+  BudgetConfig,
+  MajorCategory,
+  PartnerId,
+  PayerType,
+  PaymentChannel,
+} from '../types/ledger';
+
+const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const VALID_MAJOR_CATEGORIES: MajorCategory[] = ['daily', 'fixed', 'durable'];
+const VALID_PAYERS: PayerType[] = ['A', 'B', 'shared'];
+const VALID_CHANNELS: PaymentChannel[] = [
+  'wechat',
+  'alipay',
+  'card_direct',
+  'unionpay',
+  'cash',
+  'other',
+];
+const VALID_ACCOUNT_TYPES: AccountType[] = [
+  'credit_card',
+  'debit_card',
+  'shared_account',
+  'other',
+];
+
+export function clampString(val: unknown, maxLength: number): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLength);
+}
+
+export function assertValidId(id: string, fieldName = 'id'): string {
+  const clean = typeof id === 'string' ? id.trim() : '';
+  if (!clean || clean.length > 128 || !ID_REGEX.test(clean)) {
+    throw new Error(`${fieldName} 格式无效，长度须在 1-128 字符内且仅允许字母、数字、下划线或短横线。`);
+  }
+  return clean;
+}
+
+export function sanitizeDateStr(date: unknown, fallback?: string): string {
+  const clean = clampString(date, 10);
+  if (DATE_REGEX.test(clean)) return clean;
+  if (fallback && DATE_REGEX.test(fallback)) return fallback;
+  throw new Error('日期格式必须为 YYYY-MM-DD。');
+}
+
+export function sanitizeMemberEmails(
+  ownerEmail: string,
+  partnerEmail?: string
+): string[] {
+  const owner = clampString(ownerEmail, 120).toLowerCase();
+  if (!owner || owner.length < 3 || !owner.includes('@')) {
+    throw new Error('缺少有效的创建者邮箱。');
+  }
+  const partner = clampString(partnerEmail, 120).toLowerCase();
+  if (partner && partner.length >= 3 && partner.includes('@') && partner !== owner) {
+    return [owner, partner];
+  }
+  return [owner];
+}
+
+export function sanitizePositiveAmount(raw: unknown, label = '金额'): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0 || num > 100_000_000) {
+    throw new Error(`${label}必须大于 0 且不超过 100,000,000。`);
+  }
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+export function sanitizeNonNegativeBudget(raw: unknown, fallback: number): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  return Math.min(10_000_000, Math.round((num + Number.EPSILON) * 100) / 100);
+}
+
+export function sanitizeBudgets(
+  budgets: Partial<BudgetConfig> | undefined,
+  fallback: BudgetConfig
+): {
+  dailyBudget: number;
+  fixedBudget: number;
+  durableAnnualBudget: number;
+  monthlyOverrides: Record<string, { dailyBudget?: number; fixedBudget?: number }>;
+} {
+  const dailyBudget = sanitizeNonNegativeBudget(
+    budgets?.dailyBudget,
+    fallback.dailyBudget
+  );
+  const fixedBudget = sanitizeNonNegativeBudget(
+    budgets?.fixedBudget,
+    fallback.fixedBudget
+  );
+  const durableAnnualBudget = Math.min(
+    100_000_000,
+    Math.max(
+      0,
+      Number.isFinite(Number(budgets?.durableAnnualBudget))
+        ? Math.round(Number(budgets?.durableAnnualBudget) * 100) / 100
+        : fallback.durableAnnualBudget
+    )
+  );
+
+  const rawOverrides = budgets?.monthlyOverrides || fallback.monthlyOverrides || {};
+  const monthlyOverrides: Record<
+    string,
+    { dailyBudget?: number; fixedBudget?: number }
+  > = {};
+  for (const [key, val] of Object.entries(rawOverrides).slice(0, 120)) {
+    if (!/^\d{4}-\d{2}$/.test(key) || !val || typeof val !== 'object') continue;
+    monthlyOverrides[key] = {
+      ...(val.dailyBudget !== undefined
+        ? { dailyBudget: sanitizeNonNegativeBudget(val.dailyBudget, dailyBudget) }
+        : {}),
+      ...(val.fixedBudget !== undefined
+        ? { fixedBudget: sanitizeNonNegativeBudget(val.fixedBudget, fixedBudget) }
+        : {}),
+    };
+  }
+
+  return {
+    dailyBudget,
+    fixedBudget,
+    durableAnnualBudget,
+    monthlyOverrides,
+  };
+}
+
+export interface SanitizedExpenseInput {
+  date: string;
+  title: string;
+  majorCategory: MajorCategory;
+  subCategory: string;
+  amount: number;
+  payer: PayerType;
+  paymentChannel: PaymentChannel;
+  accountId: string;
+  accountLabelSnapshot: string;
+  notes: string;
+  lockByA: boolean;
+  lockByB: boolean;
+  lockedAtA: string;
+  lockedAtB: string;
+}
+
+export function sanitizeExpenseInput(input: {
+  date: unknown;
+  title: unknown;
+  majorCategory: unknown;
+  subCategory: unknown;
+  amount: unknown;
+  payer: unknown;
+  paymentChannel?: unknown;
+  accountId?: unknown;
+  accountLabelSnapshot?: unknown;
+  notes?: unknown;
+  lockByA?: unknown;
+  lockByB?: unknown;
+  lockedAtA?: unknown;
+  lockedAtB?: unknown;
+}): SanitizedExpenseInput {
+  const title = clampString(input.title, 120);
+  if (!title) throw new Error('请填写消费项目名称。');
+
+  const subCategory = clampString(input.subCategory, 40);
+  if (!subCategory) throw new Error('请选择消费细分分类。');
+
+  const majorCategory = VALID_MAJOR_CATEGORIES.includes(
+    input.majorCategory as MajorCategory
+  )
+    ? (input.majorCategory as MajorCategory)
+    : 'daily';
+
+  const payer = VALID_PAYERS.includes(input.payer as PayerType)
+    ? (input.payer as PayerType)
+    : 'A';
+
+  const paymentChannel = VALID_CHANNELS.includes(
+    input.paymentChannel as PaymentChannel
+  )
+    ? (input.paymentChannel as PaymentChannel)
+    : 'wechat';
+
+  const rawAccountId = clampString(input.accountId, 128);
+  const accountId = rawAccountId && ID_REGEX.test(rawAccountId) ? rawAccountId : '';
+
+  return {
+    date: sanitizeDateStr(input.date),
+    title,
+    majorCategory,
+    subCategory,
+    amount: sanitizePositiveAmount(input.amount, '消费金额'),
+    payer,
+    paymentChannel,
+    accountId,
+    accountLabelSnapshot: clampString(input.accountLabelSnapshot, 120),
+    notes: clampString(input.notes, 500),
+    lockByA: Boolean(input.lockByA),
+    lockByB: Boolean(input.lockByB),
+    lockedAtA: clampString(input.lockedAtA, 40),
+    lockedAtB: clampString(input.lockedAtB, 40),
+  };
+}
+
+export function sanitizeIncomeInput(input: {
+  date: unknown;
+  title: unknown;
+  category: unknown;
+  amount: unknown;
+  recipient: unknown;
+  notes?: unknown;
+  lockByA?: unknown;
+  lockByB?: unknown;
+}) {
+  const title = clampString(input.title, 120);
+  if (!title) throw new Error('请填写收入名称。');
+  const category = clampString(input.category, 40);
+  if (!category) throw new Error('请选择收入类别。');
+  const recipient = VALID_PAYERS.includes(input.recipient as PayerType)
+    ? (input.recipient as PayerType)
+    : 'A';
+
+  return {
+    date: sanitizeDateStr(input.date),
+    title,
+    category,
+    amount: sanitizePositiveAmount(input.amount, '收入金额'),
+    recipient,
+    notes: clampString(input.notes, 500),
+    lockByA: Boolean(input.lockByA),
+    lockByB: Boolean(input.lockByB),
+  };
+}
+
+export function sanitizeAccountInput(input: {
+  name: unknown;
+  accountType: unknown;
+  owner: unknown;
+  lastFour?: unknown;
+  notes?: unknown;
+}) {
+  const name = clampString(input.name, 60);
+  if (!name) throw new Error('请填写账户或银行卡名称。');
+
+  const accountType = VALID_ACCOUNT_TYPES.includes(
+    input.accountType as AccountType
+  )
+    ? (input.accountType as AccountType)
+    : 'other';
+
+  const owner = VALID_PAYERS.includes(input.owner as PayerType)
+    ? (input.owner as PayerType)
+    : 'A';
+
+  const rawLastFour = clampString(input.lastFour, 12).replace(/\D/g, '');
+  const lastFour = rawLastFour.slice(-4);
+
+  return {
+    name,
+    accountType,
+    owner,
+    lastFour,
+    notes: clampString(input.notes, 200),
+  };
+}
+
+export function sanitizeActor(actor: unknown): PartnerId {
+  return actor === 'B' ? 'B' : 'A';
+}
