@@ -6,6 +6,7 @@ import {
   formatCurrency,
   getMonthKey,
   getPayerLabel,
+  resolveExpenseMajorCategoryMeta,
 } from '../utils/finance';
 import type {
   ExpenseRecord,
@@ -62,7 +63,8 @@ export function BudgetAccountsView({
     incomes,
     settings.budgets,
     selectedMonth,
-    settings.accounts
+    settings.accounts,
+    settings
   );
 
   const monthExpenses =
@@ -71,11 +73,15 @@ export function BudgetAccountsView({
       : expenses.filter((e) => getMonthKey(e.date) === selectedMonth);
 
   const routinePayment = calculatePaymentSummary(
-    monthExpenses.filter((e) => e.majorCategory !== 'durable'),
+    monthExpenses.filter(
+      (e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup !== 'durable'
+    ),
     settings.accounts
   );
   const durablePayment = calculatePaymentSummary(
-    monthExpenses.filter((e) => e.majorCategory === 'durable'),
+    monthExpenses.filter(
+      (e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable'
+    ),
     settings.accounts
   );
   const allTimePayment = calculatePaymentSummary(expenses, settings.accounts);

@@ -25,7 +25,7 @@ const PRESET_ACCOUNTS: Array<{
   { name: '中国银行信用卡', accountType: 'credit_card' },
   { name: '中信储蓄卡', accountType: 'debit_card' },
   { name: '招商银行信用卡', accountType: 'credit_card' },
-  { name: '共同生活储蓄卡', accountType: 'shared_account' },
+  { name: '共同生活储蓄卡', accountType: 'debit_card' },
 ];
 
 export function AccountManager({
@@ -77,7 +77,7 @@ export function AccountManager({
   const startEdit = (acc: PaymentAccount) => {
     setEditingId(acc.id);
     setEditName(acc.name);
-    setEditType(acc.accountType);
+    setEditType(acc.accountType === 'shared_account' ? 'other' : acc.accountType);
     setEditOwner(acc.owner);
     setEditLastFour(acc.lastFour || '');
     setEditError('');
@@ -132,7 +132,7 @@ export function AccountManager({
               onClick={() => {
                 setName(preset.name);
                 setAccountType(preset.accountType);
-                if (preset.accountType === 'shared_account') {
+                if (preset.name.includes('共同')) {
                   setOwner('shared');
                 }
               }}

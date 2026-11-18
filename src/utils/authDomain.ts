@@ -147,14 +147,22 @@ export function mapAuthErrorMessage(
   if (code === 'auth/popup-closed-by-user') {
     return {
       isDomainUnauthorized: false,
-      message: '登录弹窗已关闭，请重新点击按钮完成 Google 登录。',
+      message:
+        '登录弹窗已关闭（部分手机浏览器会拦截跨页弹窗回传）。若刚已完成授权，请等待 1 秒或点击下方「改用跳转登录 / 新标签页打开」。',
+    };
+  }
+
+  if (code === 'auth/cancelled-popup-request') {
+    return {
+      isDomainUnauthorized: false,
+      message: '检测到重复点击登录弹窗，请重新点击一次按钮即可。',
     };
   }
 
   if (code === 'auth/popup-blocked') {
     return {
       isDomainUnauthorized: false,
-      message: '浏览器拦截了登录弹窗，请允许本网站弹出窗口后重试。',
+      message: '浏览器拦截了登录弹窗，请允许弹出窗口或使用下方备选登录方式。',
     };
   }
 

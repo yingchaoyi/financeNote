@@ -8,6 +8,7 @@ import {
   formatAccountDisplay,
   getEffectiveCategories,
   getEffectivePurchaseSources,
+  resolveExpensePayer,
 } from '../utils/finance';
 import type {
   AccountType,
@@ -149,7 +150,9 @@ export function EntryModal({
           MAJOR_CATEGORIES[editingExpense.majorCategory].shortLabel
       );
       setSubCategory(editingExpense.subCategory);
-      setPayer(editingExpense.payer);
+      setPayer(
+        resolveExpensePayer(editingExpense, settingsRef.current.accounts)
+      );
       setPaymentChannel(editingExpense.paymentChannel || 'wechat');
       setAccountId(editingExpense.accountId || '');
       setPurchaseSource(editingExpense.purchaseSource || '');
@@ -610,13 +613,13 @@ export function EntryModal({
                       <button
                         type="button"
                         onClick={() => {
-                          setNewAccName('共同生活账户');
-                          setNewAccType('shared_account');
+                          setNewAccName('共同生活储蓄卡');
+                          setNewAccType('debit_card');
                           setNewAccOwner('shared');
                         }}
                         className="px-2 py-0.5 bg-white border border-slate-200 rounded hover:border-slate-400"
                       >
-                        共同生活账户
+                        共同生活储蓄卡
                       </button>
                     </div>
 

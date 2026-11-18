@@ -79,3 +79,14 @@ test('buildFirebaseAuthorizedDomainsUrl builds expected console settings URL', (
     'https://console.firebase.google.com/project/crucial-tempest-dd2jw/authentication/settings'
   );
 });
+
+test('mapAuthErrorMessage handles cancelled-popup-request clearly', () => {
+  const res = mapAuthErrorMessage(
+    { code: 'auth/cancelled-popup-request', message: 'Firebase: Error (auth/cancelled-popup-request).' },
+    'ais-dev-vy2d4ibtko7wwep4v4e7jn-394993380941.asia-northeast1.run.app',
+    SAMPLE_AUTHORIZED
+  );
+  assert.equal(res.isDomainUnauthorized, false);
+  assert.match(res.message, /重复点击/);
+});
+

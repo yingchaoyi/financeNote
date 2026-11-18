@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -19,7 +21,12 @@ import {
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
-import { auth, firebaseConfig, googleProvider } from './firebase';
+import {
+  auth,
+  createSwitchAccountProvider,
+  firebaseConfig,
+  googleProvider,
+} from './firebase';
 import {
   buildFirebaseAuthorizedDomainsUrl,
   fetchAuthorizedDomains,
@@ -71,6 +78,14 @@ export default function App() {
 
   const currentHostname =
     typeof window !== 'undefined' ? window.location.hostname : '';
+  const isEmbeddedIframe = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  }, []);
   const isDomainAuthorized = useMemo(() => {
     if (authorizedDomains === null) return true;
     return isHostnameAuthorized(currentHostname, authorizedDomains);
@@ -129,12 +144,17 @@ export default function App() {
     }, 3500);
   }, []);
 
-  // Auth listener
+  // Auth listener + redirect result recovery
   useEffect(() => {
+    let mounted = true;
     const unsub = onAuthStateChanged(auth, (nextUser) => {
+      if (!mounted) return;
       setUser(nextUser);
       setAuthReady(true);
-      if (!nextUser) {
+      if (nextUser) {
+        setAuthError('');
+        setAuthBusy(false);
+      } else {
         setHouseholdCtx(null);
         setExpenses([]);
         setIncomes([]);
@@ -142,8 +162,24 @@ export default function App() {
         setSettings(createDefaultSettings());
       }
     });
-    return () => unsub();
-  }, []);
+
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (mounted && res?.user) {
+          setAuthError('');
+        }
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const mapped = mapAuthErrorMessage(err, currentHostname, null);
+        setAuthError(mapped.message);
+      });
+
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [currentHostname]);
 
   const refreshAuthorizedDomains = useCallback(async () => {
     setCheckingDomain(true);
@@ -268,7 +304,8 @@ export default function App() {
     }
   };
 
-  const handleSignIn = async () => {
+  const handleSignIn = async (switchAccount = false) => {
+    if (authBusy) return;
     if (!isDomainAuthorized) {
       setAuthError(
         `当前访问域名「${currentHostname}」尚未加入 Firebase 授权域名列表，直接弹窗会显示 "The requested action is invalid."。请点击下方已授权链接打开本应用，或在 Firebase Console 添加该域名后点击「重新检测域名」。`
@@ -279,14 +316,57 @@ export default function App() {
     setAuthBusy(true);
     setAuthError('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      const provider = switchAccount
+        ? createSwitchAccountProvider()
+        : googleProvider;
+      await signInWithPopup(auth, provider);
     } catch (err) {
+      const errCode =
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : '';
+
+      // Mobile Safari / cross-origin iframe wrappers sometimes emit popup-closed-by-user
+      // slightly before Firebase persists the completed session into auth.currentUser.
+      if (errCode === 'auth/popup-closed-by-user' && isDomainAuthorized) {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        if (auth.currentUser) {
+          setAuthError('');
+          return;
+        }
+      } else if (auth.currentUser) {
+        setAuthError('');
+        return;
+      }
+
       const mapped = mapAuthErrorMessage(err, currentHostname, authorizedDomains);
       setAuthError(mapped.message);
       if (mapped.isDomainUnauthorized) {
         void refreshAuthorizedDomains();
       }
     } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleRedirectSignIn = async () => {
+    if (authBusy) return;
+    if (!isDomainAuthorized) {
+      setAuthError(
+        `当前访问域名「${currentHostname}」尚未加入 Firebase 授权域名列表，请先使用已授权链接打开本应用。`
+      );
+      return;
+    }
+    setAuthBusy(true);
+    setAuthError('');
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const mapped = mapAuthErrorMessage(err, currentHostname, authorizedDomains);
+      setAuthError(mapped.message);
       setAuthBusy(false);
     }
   };
@@ -670,10 +750,10 @@ export default function App() {
             </div>
           )}
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <button
               type="button"
-              onClick={handleSignIn}
+              onClick={() => void handleSignIn(false)}
               disabled={authBusy || !isDomainAuthorized}
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
@@ -686,6 +766,40 @@ export default function App() {
                     : '使用 Google 账号登录并启用云端账本'}
               </span>
             </button>
+
+            {isDomainAuthorized && (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-1">
+                {isEmbeddedIframe ? (
+                  <a
+                    href={typeof window !== 'undefined' ? window.location.href : '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md hover:bg-slate-100 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>手机/弹窗失败？在新标签页打开登录</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleRedirectSignIn()}
+                    disabled={authBusy}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md hover:bg-slate-100 disabled:opacity-50 transition-colors"
+                  >
+                    <span>弹窗失败？改用整页跳转登录</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleSignIn(true)}
+                  disabled={authBusy}
+                  className="inline-flex items-center justify-center px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md disabled:opacity-50 transition-colors"
+                >
+                  切换其他 Google 账号
+                </button>
+              </div>
+            )}
 
             {!isDomainAuthorized && (
               <button

@@ -11,6 +11,7 @@ import {
   getIsoWeekKey,
   getPeriodLabel,
   getWeekRange,
+  resolveExpenseMajorCategoryMeta,
   type ExportGranularity,
 } from '../utils/finance';
 import type {
@@ -125,13 +126,13 @@ export function ExportModal({
   const weekRange = granularity === 'week' ? getWeekRange(weekTarget) : null;
 
   const dailySum = matchedExpenses
-    .filter((e) => e.majorCategory === 'daily')
+    .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'daily')
     .reduce((s, e) => s + e.amount, 0);
   const fixedSum = matchedExpenses
-    .filter((e) => e.majorCategory === 'fixed')
+    .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'fixed')
     .reduce((s, e) => s + e.amount, 0);
   const durableSum = matchedExpenses
-    .filter((e) => e.majorCategory === 'durable')
+    .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable')
     .reduce((s, e) => s + e.amount, 0);
 
   const triggerDownload = (blob: Blob, filename: string) => {

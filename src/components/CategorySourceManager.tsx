@@ -52,10 +52,12 @@ export function CategorySourceManager({
   const [newMajorStatGroup, setNewMajorStatGroup] = useState<MajorCategory>('daily');
   const [newMajorIcon, setNewMajorIcon] = useState('🏷️');
 
-  // Per-category subcategory draft & inline label editing
+  // Per-category subcategory draft & inline category editing
   const [subInputs, setSubInputs] = useState<Record<string, string>>({});
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editCatLabel, setEditCatLabel] = useState('');
+  const [editCatIcon, setEditCatIcon] = useState('🏷️');
+  const [editCatStatGroup, setEditCatStatGroup] = useState<MajorCategory>('daily');
 
   // New purchase source input
   const [newSourceInput, setNewSourceInput] = useState('');
@@ -120,7 +122,7 @@ export function CategorySourceManager({
     await persistCategories(next);
   };
 
-  const handleSaveCategoryLabel = async (catId: string) => {
+  const handleSaveCategoryMeta = async (catId: string) => {
     const clean = editCatLabel.trim().slice(0, 60);
     if (!clean) {
       setError('支出大类名称不能为空。');
@@ -128,7 +130,13 @@ export function CategorySourceManager({
     }
     const next = categories.map((c) =>
       c.id === catId
-        ? { ...c, label: clean, shortLabel: clean.slice(0, 40) }
+        ? {
+            ...c,
+            icon: editCatIcon || '🏷️',
+            statGroup: editCatStatGroup,
+            label: clean,
+            shortLabel: clean.slice(0, 40),
+          }
         : c
     );
     await persistCategories(next);
@@ -261,11 +269,25 @@ export function CategorySourceManager({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span className="text-base" aria-hidden="true">
-                      {cat.icon}
-                    </span>
+                    {!isEditing && (
+                      <span className="text-base" aria-hidden="true">
+                        {cat.icon}
+                      </span>
+                    )}
                     {isEditing ? (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          value={editCatIcon}
+                          onChange={(e) => setEditCatIcon(e.target.value)}
+                          aria-label="编辑大类图标"
+                          className="px-2 py-1 text-xs bg-white border border-slate-300 rounded"
+                        >
+                          {ICON_OPTIONS.map((ic) => (
+                            <option key={ic} value={ic}>
+                              {ic}
+                            </option>
+                          ))}
+                        </select>
                         <input
                           type="text"
                           value={editCatLabel}
@@ -274,11 +296,23 @@ export function CategorySourceManager({
                           aria-label="编辑支出大类名称"
                           className="px-2.5 py-1 text-xs bg-white border border-slate-300 rounded"
                         />
+                        <select
+                          value={editCatStatGroup}
+                          onChange={(e) =>
+                            setEditCatStatGroup(e.target.value as MajorCategory)
+                          }
+                          aria-label="编辑大类统计归属维度"
+                          className="px-2 py-1 text-xs bg-white border border-slate-300 rounded"
+                        >
+                          <option value="daily">归入日常消费</option>
+                          <option value="fixed">归入固定周期</option>
+                          <option value="durable">归入一次性耐用品</option>
+                        </select>
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => void handleSaveCategoryLabel(cat.id)}
-                          aria-label="保存大类名称"
+                          onClick={() => void handleSaveCategoryMeta(cat.id)}
+                          aria-label="保存大类设置"
                           className="p-1 text-white bg-slate-900 rounded hover:bg-slate-800 disabled:opacity-50"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -286,22 +320,24 @@ export function CategorySourceManager({
                         <button
                           type="button"
                           onClick={() => setEditingCatId(null)}
-                          aria-label="取消编辑大类名称"
+                          aria-label="取消编辑大类"
                           className="p-1 text-slate-500 bg-white border border-slate-300 rounded hover:bg-slate-100"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     ) : (
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        {cat.label}
-                      </h3>
+                      <>
+                        <h3 className="text-sm font-semibold text-slate-900">
+                          {cat.label}
+                        </h3>
+                        <span
+                          className={`text-[11px] font-medium px-2 py-0.5 rounded border ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </>
                     )}
-                    <span
-                      className={`text-[11px] font-medium px-2 py-0.5 rounded border ${badge.className}`}
-                    >
-                      {badge.label}
-                    </span>
                   </div>
 
                   <div className="flex items-center gap-1">
@@ -312,9 +348,11 @@ export function CategorySourceManager({
                         onClick={() => {
                           setEditingCatId(cat.id);
                           setEditCatLabel(cat.label);
+                          setEditCatIcon(cat.icon);
+                          setEditCatStatGroup(cat.statGroup);
                         }}
                         aria-label={`编辑大类 ${cat.shortLabel}`}
-                        title="修改大类名称"
+                        title="修改大类名称、图标或统计归属"
                         className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded disabled:opacity-40"
                       >
                         <Pencil className="w-3.5 h-3.5" />

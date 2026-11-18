@@ -22,6 +22,7 @@ import {
   getPurchaseSourceLabel,
   resolveExpenseAccountLabel,
   resolveExpenseMajorCategoryMeta,
+  resolveExpensePayer,
 } from '../utils/finance';
 import type {
   ExpenseRecord,
@@ -126,7 +127,10 @@ export function LedgerView({
         } else if (sourceFilter !== 'ALL') {
           if ((e.purchaseSource || '') !== sourceFilter) return false;
         }
-        if (payerFilter !== 'ALL' && e.payer !== payerFilter) {
+        if (
+          payerFilter !== 'ALL' &&
+          resolveExpensePayer(e, settings.accounts) !== payerFilter
+        ) {
           return false;
         }
         if (channelFilter !== 'ALL' && (e.paymentChannel || 'other') !== channelFilter) {
@@ -161,6 +165,7 @@ export function LedgerView({
     accountFilter,
     lockFilter,
     searchQuery,
+    settings.accounts,
   ]);
 
   const filteredIncomes = useMemo(() => {
@@ -409,7 +414,10 @@ export function LedgerView({
                   const deleteCheck = canDeleteRecord(exp, activePartner);
                   const actorLocked =
                     activePartner === 'A' ? exp.lockByA : exp.lockByB;
-                  const payerLabel = getPayerLabel(exp.payer, settings);
+                  const payerLabel = getPayerLabel(
+                    resolveExpensePayer(exp, settings.accounts),
+                    settings
+                  );
                   const chMeta = getChannelMeta(exp.paymentChannel);
                   const accountLabel = resolveExpenseAccountLabel(exp, settings);
                   const sourceLabel = getPurchaseSourceLabel(exp.purchaseSource);

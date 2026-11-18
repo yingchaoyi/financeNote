@@ -6,6 +6,7 @@ import {
   getWeekRange,
   getWeekdayLabel,
   parseCustomDateRange,
+  resolveExpenseMajorCategoryMeta,
   type ExportGranularity,
 } from './finance';
 import type { ExpenseRecord, HouseholdSettings, IncomeRecord } from '../types/ledger';
@@ -20,7 +21,8 @@ interface ChartBarBucket {
 function buildChartBuckets(
   expenses: ExpenseRecord[],
   granularity: ExportGranularity,
-  target: string
+  target: string,
+  settings?: Partial<HouseholdSettings>
 ): ChartBarBucket[] {
   if (granularity === 'year') {
     const buckets: ChartBarBucket[] = Array.from({ length: 12 }, (_, i) => ({
@@ -32,7 +34,8 @@ function buildChartBuckets(
     for (const e of expenses) {
       const idx = Number(e.date.slice(5, 7)) - 1;
       if (idx >= 0 && idx < 12) {
-        buckets[idx][e.majorCategory] += e.amount;
+        const sg = resolveExpenseMajorCategoryMeta(e, settings).statGroup;
+        buckets[idx][sg] += e.amount;
       }
     }
     return buckets;
@@ -57,14 +60,14 @@ function buildChartBuckets(
     for (const e of expenses) {
       const idx = days.indexOf(e.date);
       if (idx >= 0) {
-        buckets[idx][e.majorCategory] += e.amount;
+        const sg = resolveExpenseMajorCategoryMeta(e, settings).statGroup;
+        buckets[idx][sg] += e.amount;
       }
     }
     return buckets;
   }
 
   if (granularity === 'month') {
-    // Group into 5 week-like day buckets (1-7, 8-14, 15-21, 22-28, 29-31)
     const buckets: ChartBarBucket[] = [
       { label: '1-7日', daily: 0, fixed: 0, durable: 0 },
       { label: '8-14日', daily: 0, fixed: 0, durable: 0 },
@@ -75,13 +78,13 @@ function buildChartBuckets(
     for (const e of expenses) {
       const day = Number(e.date.slice(8, 10));
       const idx = Math.min(4, Math.max(0, Math.floor((day - 1) / 7)));
-      buckets[idx][e.majorCategory] += e.amount;
+      const sg = resolveExpenseMajorCategoryMeta(e, settings).statGroup;
+      buckets[idx][sg] += e.amount;
     }
     return buckets;
   }
 
   if (granularity === 'day') {
-    // Subcategory bars for that day
     const map = new Map<string, ChartBarBucket>();
     for (const e of expenses) {
       const existing = map.get(e.subCategory) || {
@@ -90,7 +93,8 @@ function buildChartBuckets(
         fixed: 0,
         durable: 0,
       };
-      existing[e.majorCategory] += e.amount;
+      const sg = resolveExpenseMajorCategoryMeta(e, settings).statGroup;
+      existing[sg] += e.amount;
       map.set(e.subCategory, existing);
     }
     const list = Array.from(map.values()).slice(0, 8);
@@ -120,7 +124,10 @@ function buildChartBuckets(
         }));
         for (const e of expenses) {
           const idx = days.indexOf(e.date);
-          if (idx >= 0) buckets[idx][e.majorCategory] += e.amount;
+          if (idx >= 0) {
+            const sg = resolveExpenseMajorCategoryMeta(e, settings).statGroup;
+            buckets[idx][sg] += e.amount;
+          }
         }
         return buckets;
       }
@@ -146,15 +153,14 @@ function buildChartBuckets(
           const eMs = Date.parse(`${e.date}T00:00:00Z`);
           const offsetDays = Math.floor((eMs - startMs) / 86400000);
           const idx = Math.min(buckets.length - 1, Math.max(0, Math.floor(offsetDays / span)));
-          buckets[idx][e.majorCategory] += e.amount;
+          const sg = resolveExpenseMajorCategoryMeta(e, settings).statGroup;
+          buckets[idx][sg] += e.amount;
         }
         return buckets;
       }
     }
-    // > 45 days falls through to monthly buckets
   }
 
-  // 'all' or long custom range: group by YYYY-MM (up to last 12 months)
   const monthMap = new Map<string, ChartBarBucket>();
   for (const e of expenses) {
     const mk = e.date.slice(0, 7);
@@ -164,7 +170,8 @@ function buildChartBuckets(
       fixed: 0,
       durable: 0,
     };
-    existing[e.majorCategory] += e.amount;
+    const sg = resolveExpenseMajorCategoryMeta(e, settings).statGroup;
+    existing[sg] += e.amount;
     monthMap.set(mk, existing);
   }
   const sorted = Array.from(monthMap.entries())
@@ -213,13 +220,13 @@ export function renderExportChartPng(
   ctx.fillText(`统计范围：${getPeriodLabel(granularity, target)}`, 28, 62);
 
   const dailyTotal = expenses
-    .filter((e) => e.majorCategory === 'daily')
+    .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'daily')
     .reduce((s, e) => s + e.amount, 0);
   const fixedTotal = expenses
-    .filter((e) => e.majorCategory === 'fixed')
+    .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'fixed')
     .reduce((s, e) => s + e.amount, 0);
   const durableTotal = expenses
-    .filter((e) => e.majorCategory === 'durable')
+    .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable')
     .reduce((s, e) => s + e.amount, 0);
   const routineTotal = dailyTotal + fixedTotal;
   const incomeTotal = incomes.reduce((s, i) => s + i.amount, 0);
@@ -339,7 +346,7 @@ export function renderExportChartPng(
     lx += 96;
   }
 
-  const buckets = buildChartBuckets(expenses, granularity, target);
+  const buckets = buildChartBuckets(expenses, granularity, target, settings);
   const maxVal = Math.max(
     1000,
     ...buckets.map((b) => b.daily + b.fixed + b.durable)

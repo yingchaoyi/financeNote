@@ -182,7 +182,7 @@ export function resolveExpenseMajorCategoryMeta(
       : undefined) ||
     categories.find((c) => c.id === exp.majorCategory);
   const base = MAJOR_CATEGORIES[matched?.statGroup || exp.majorCategory];
-  const label = exp.majorCategoryLabel?.trim() || matched?.label || base.label;
+  const label = matched?.label || exp.majorCategoryLabel?.trim() || base.label;
   const shortLabel =
     matched?.shortLabel ||
     exp.majorCategoryLabel?.trim() ||
@@ -313,7 +313,6 @@ export const PAYMENT_CHANNELS: PaymentChannelMeta[] = [
 export const ACCOUNT_TYPES: Array<{ id: AccountType; label: string; icon: string }> = [
   { id: 'credit_card', label: '信用卡', icon: '💳' },
   { id: 'debit_card', label: '储蓄卡', icon: '🏦' },
-  { id: 'shared_account', label: '共同账户', icon: '🤝' },
   { id: 'other', label: '其他账户', icon: '🪪' },
 ];
 
@@ -345,6 +344,17 @@ export function getPayerLabel(payer: PayerType, settings: HouseholdSettings): st
   if (payer === 'A') return settings.partnerA.name;
   if (payer === 'B') return settings.partnerB.name;
   return '共同账户';
+}
+
+export function resolveExpensePayer(
+  exp: Pick<ExpenseRecord, 'payer' | 'accountId'>,
+  accounts: PaymentAccount[] = []
+): PayerType {
+  if (exp.accountId) {
+    const matched = accounts.find((a) => a.id === exp.accountId);
+    if (matched) return matched.owner;
+  }
+  return exp.payer;
 }
 
 export function formatAccountDisplay(
@@ -420,8 +430,9 @@ export function calculatePaymentSummary(
     const amount = Number(item.amount) || 0;
     totalExpense += amount;
 
-    if (item.payer === 'A') paidByA += amount;
-    else if (item.payer === 'B') paidByB += amount;
+    const effectivePayer = resolveExpensePayer(item, accounts);
+    if (effectivePayer === 'A') paidByA += amount;
+    else if (effectivePayer === 'B') paidByB += amount;
     else paidByShared += amount;
 
     const ch = item.paymentChannel || 'other';
@@ -533,7 +544,8 @@ export function calculatePeriodSummary(
   incomes: IncomeRecord[],
   budgets: BudgetConfig,
   monthKey: string, // 'YYYY-MM' or 'ALL'
-  accounts: PaymentAccount[] = []
+  accounts: PaymentAccount[] = [],
+  settings?: Partial<HouseholdSettings>
 ): PeriodSummary {
   const filteredExpenses =
     monthKey === 'ALL'
@@ -557,21 +569,22 @@ export function calculatePeriodSummary(
 
   for (const exp of filteredExpenses) {
     const amount = Number(exp.amount) || 0;
-    if (exp.majorCategory === 'daily') dailyTotal += amount;
-    else if (exp.majorCategory === 'fixed') fixedTotal += amount;
-    else if (exp.majorCategory === 'durable') durableTotal += amount;
+    const statGroup = resolveExpenseMajorCategoryMeta(exp, settings).statGroup;
+    if (statGroup === 'daily') dailyTotal += amount;
+    else if (statGroup === 'fixed') fixedTotal += amount;
+    else if (statGroup === 'durable') durableTotal += amount;
 
     if (exp.lockByA || exp.lockByB) lockedCount += 1;
     if (exp.lockByA && exp.lockByB) dualLockedCount += 1;
 
-    const key = `${exp.majorCategory}::${exp.subCategory}`;
+    const key = `${statGroup}::${exp.subCategory}`;
     const existing = subMap.get(key);
     if (existing) {
       existing.amount = roundCents(existing.amount + amount);
       existing.count += 1;
     } else {
       subMap.set(key, {
-        majorCategory: exp.majorCategory,
+        majorCategory: statGroup,
         subCategory: exp.subCategory,
         amount: roundCents(amount),
         count: 1,
@@ -673,7 +686,8 @@ export interface AnnualSummary {
 export function calculateAnnualSummary(
   expenses: ExpenseRecord[],
   incomes: IncomeRecord[],
-  year: string
+  year: string,
+  settings?: Partial<HouseholdSettings>
 ): AnnualSummary {
   const months: AnnualMonthPoint[] = Array.from({ length: 12 }, (_, idx) => {
     const mm = String(idx + 1).padStart(2, '0');
@@ -696,9 +710,10 @@ export function calculateAnnualSummary(
     if (monthIndex < 0 || monthIndex > 11) continue;
     const bucket = months[monthIndex];
     const amt = Number(exp.amount) || 0;
-    if (exp.majorCategory === 'daily') bucket.daily += amt;
-    else if (exp.majorCategory === 'fixed') bucket.fixed += amt;
-    else if (exp.majorCategory === 'durable') bucket.durable += amt;
+    const statGroup = resolveExpenseMajorCategoryMeta(exp, settings).statGroup;
+    if (statGroup === 'daily') bucket.daily += amt;
+    else if (statGroup === 'fixed') bucket.fixed += amt;
+    else if (statGroup === 'durable') bucket.durable += amt;
     bucket.hasActivity = true;
   }
 
@@ -993,17 +1008,17 @@ export function generateExpensesCsv(
 
   const dailyTotal = roundCents(
     expenses
-      .filter((e) => e.majorCategory === 'daily')
+      .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'daily')
       .reduce((s, e) => s + e.amount, 0)
   );
   const fixedTotal = roundCents(
     expenses
-      .filter((e) => e.majorCategory === 'fixed')
+      .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'fixed')
       .reduce((s, e) => s + e.amount, 0)
   );
   const durableTotal = roundCents(
     expenses
-      .filter((e) => e.majorCategory === 'durable')
+      .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable')
       .reduce((s, e) => s + e.amount, 0)
   );
   const routineTotal = roundCents(dailyTotal + fixedTotal);
@@ -1071,7 +1086,7 @@ export function generateExpensesCsv(
     const icon = getExpenseIcon(e, settings);
     const lockIcon = getLockIcon(e);
     const majorMeta = resolveExpenseMajorCategoryMeta(e, settings);
-    const payerLabel = getPayerLabel(e.payer, settings);
+    const payerLabel = getPayerLabel(resolveExpensePayer(e, settings.accounts), settings);
     const chMeta = getChannelMeta(e.paymentChannel);
     const accountLabel = resolveExpenseAccountLabel(e, settings);
     const sourceLabel = getPurchaseSourceLabel(e.purchaseSource);

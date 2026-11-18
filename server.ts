@@ -15,6 +15,7 @@ import {
   getWeekdayLabel,
   resolveExpenseAccountLabel,
   resolveExpenseMajorCategoryMeta,
+  resolveExpensePayer,
   type ExportGranularity,
 } from './src/utils/finance';
 import type {
@@ -73,13 +74,13 @@ app.post('/api/export/xlsx', async (req, res) => {
     const periodLabel = getPeriodLabel(granularity, target);
 
     const dailyTotal = expenses
-      .filter((e) => e.majorCategory === 'daily')
+      .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'daily')
       .reduce((s, e) => s + e.amount, 0);
     const fixedTotal = expenses
-      .filter((e) => e.majorCategory === 'fixed')
+      .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'fixed')
       .reduce((s, e) => s + e.amount, 0);
     const durableTotal = expenses
-      .filter((e) => e.majorCategory === 'durable')
+      .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable')
       .reduce((s, e) => s + e.amount, 0);
     const routineTotal = dailyTotal + fixedTotal;
     const grandTotal = routineTotal + durableTotal;
@@ -185,7 +186,10 @@ app.post('/api/export/xlsx', async (req, res) => {
       const icon = getExpenseIcon(e, settings);
       const lockIcon = getLockIcon(e);
       const majorMeta = resolveExpenseMajorCategoryMeta(e, settings);
-      const payerLabel = getPayerLabel(e.payer, settings);
+      const payerLabel = getPayerLabel(
+        resolveExpensePayer(e, settings.accounts || []),
+        settings
+      );
       const chMeta = getChannelMeta(e.paymentChannel);
       const accountLabel = resolveExpenseAccountLabel(e, settings);
       const sourceLabel = getPurchaseSourceLabel(e.purchaseSource);

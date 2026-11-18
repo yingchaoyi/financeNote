@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ACCOUNT_TYPES,
   DEFAULT_PURCHASE_SOURCES,
   calculateAnnualSummary,
   calculatePaymentSummary,
@@ -10,6 +11,7 @@ import {
   filterExpensesByGranularity,
   filterIncomesByGranularity,
   generateExpensesCsv,
+  getAccountTypeMeta,
   getEffectiveCategories,
   getEffectivePurchaseSources,
   getIsoWeekKey,
@@ -19,6 +21,7 @@ import {
   getWeekRange,
   parseCustomDateRange,
   resolveExpenseMajorCategoryMeta,
+  resolveExpensePayer,
 } from './finance';
 import type {
   BudgetConfig,
@@ -401,4 +404,98 @@ test('supports custom major categories, optional purchase platform sources, and 
   assert.ok(csvWithSource.includes('京东'));
 });
 
+test('bank card types only keep credit_card, debit_card, and other while safely mapping legacy shared_account', () => {
+  assert.deepEqual(
+    ACCOUNT_TYPES.map((t) => t.id),
+    ['credit_card', 'debit_card', 'other']
+  );
+  const legacyMeta = getAccountTypeMeta('shared_account');
+  assert.equal(legacyMeta.id, 'other');
+  assert.equal(legacyMeta.label, '其他账户');
+});
+
+test('account owner and custom category edits propagate dynamically to existing and locked records', () => {
+  // Initially expense snapshot says payer: 'A' tied to acc-boc-7515
+  const existingExpenses: ExpenseRecord[] = [
+    makeExpense({
+      id: 'exp-locked',
+      date: '2026-11-12',
+      title: '宜家书桌',
+      amount: 6076.04,
+      payer: 'A',
+      paymentChannel: 'alipay',
+      accountId: 'acc-boc-7515',
+      majorCategory: 'daily',
+      majorCategoryId: 'cat_living',
+      majorCategoryLabel: '旧大类名称',
+      subCategory: '书桌',
+      lockByA: true,
+      lockByB: true,
+    }),
+  ];
+
+  // After editing China Bank 7515 owner from 'A' to 'shared' and editing category label/statGroup
+  const updatedAccounts: PaymentAccount[] = [
+    {
+      id: 'acc-boc-7515',
+      name: '中国银行',
+      accountType: 'other',
+      owner: 'shared',
+      lastFour: '7515',
+    },
+  ];
+  const updatedSettings: HouseholdSettings = {
+    householdName: '测试账本',
+    moveInDate: '2026-11-01',
+    partnerA: { id: 'A', name: '比卡超' },
+    partnerB: { id: 'B', name: '波加曼' },
+    accounts: updatedAccounts,
+    budgets: baseBudgets,
+    customCategories: [
+      {
+        id: 'cat_living',
+        statGroup: 'durable',
+        icon: '🛋️',
+        label: '大件耐用品（新名称）',
+        shortLabel: '大件耐用品（新名称）',
+        subCategories: ['书桌'],
+      },
+    ],
+  };
+
+  assert.equal(resolveExpensePayer(existingExpenses[0], updatedAccounts), 'shared');
+
+  const paySummary = calculatePaymentSummary(existingExpenses, updatedAccounts);
+  assert.equal(paySummary.paidByA, 0);
+  assert.equal(paySummary.paidByShared, 6076.04);
+
+  const periodSummary = calculatePeriodSummary(
+    existingExpenses,
+    [],
+    baseBudgets,
+    '2026-11',
+    updatedAccounts,
+    updatedSettings
+  );
+  assert.equal(periodSummary.dailyTotal, 0);
+  assert.equal(periodSummary.durableTotal, 6076.04);
+  assert.equal(periodSummary.paymentSummary.paidByShared, 6076.04);
+
+  const annualSummary = calculateAnnualSummary(
+    existingExpenses,
+    [],
+    '2026',
+    updatedSettings
+  );
+  assert.equal(annualSummary.totalDaily, 0);
+  assert.equal(annualSummary.totalDurable, 6076.04);
+
+  const meta = resolveExpenseMajorCategoryMeta(existingExpenses[0], updatedSettings);
+  assert.equal(meta.label, '大件耐用品（新名称）');
+  assert.equal(meta.statGroup, 'durable');
+
+  const csv = generateExpensesCsv(existingExpenses, updatedSettings);
+  assert.ok(csv.includes('共同账户'));
+  assert.ok(csv.includes('大件耐用品（新名称）'));
+});
 

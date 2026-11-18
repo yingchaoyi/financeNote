@@ -12,6 +12,7 @@ import {
   getYearKey,
   resolveExpenseAccountLabel,
   resolveExpenseMajorCategoryMeta,
+  resolveExpensePayer,
 } from '../utils/finance';
 import type {
   ExpenseRecord,
@@ -39,8 +40,8 @@ export function AnnualChartView({
   const [hoveredMonthIndex, setHoveredMonthIndex] = useState<number | null>(null);
 
   const annual = useMemo(
-    () => calculateAnnualSummary(expenses, incomes, selectedYear),
-    [expenses, incomes, selectedYear]
+    () => calculateAnnualSummary(expenses, incomes, selectedYear, settings),
+    [expenses, incomes, selectedYear, settings]
   );
 
   const durableAssetList = useMemo(
@@ -48,10 +49,11 @@ export function AnnualChartView({
       expenses
         .filter(
           (e) =>
-            e.majorCategory === 'durable' && getYearKey(e.date) === selectedYear
+            resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable' &&
+            getYearKey(e.date) === selectedYear
         )
         .sort((a, b) => b.date.localeCompare(a.date)),
-    [expenses, selectedYear]
+    [expenses, selectedYear, settings]
   );
 
   const chartMax = useMemo(() => {
@@ -444,7 +446,10 @@ export function AnnualChartView({
             <tbody className="divide-y divide-slate-100">
               {durableAssetList.map((item) => {
                 const lockStatus = getLockStatus(item);
-                const payerName = getPayerLabel(item.payer, settings);
+                const payerName = getPayerLabel(
+                  resolveExpensePayer(item, settings.accounts),
+                  settings
+                );
                 const chMeta = getChannelMeta(item.paymentChannel);
                 const accLabel = resolveExpenseAccountLabel(item, settings);
                 const majorMeta = resolveExpenseMajorCategoryMeta(item, settings);

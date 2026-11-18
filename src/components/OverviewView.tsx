@@ -15,6 +15,7 @@ import {
   getPayerLabel,
   resolveExpenseAccountLabel,
   resolveExpenseMajorCategoryMeta,
+  resolveExpensePayer,
 } from '../utils/finance';
 import type {
   ExpenseRecord,
@@ -50,7 +51,8 @@ export function OverviewView({
     incomes,
     settings.budgets,
     selectedMonth,
-    settings.accounts
+    settings.accounts,
+    settings
   );
 
   const monthExpenses =
@@ -495,7 +497,10 @@ export function OverviewView({
                 const lockStatus = getLockStatus(exp);
                 const actorLocked =
                   activePartner === 'A' ? exp.lockByA : exp.lockByB;
-                const payerName = getPayerLabel(exp.payer, settings);
+                const payerName = getPayerLabel(
+                  resolveExpensePayer(exp, settings.accounts),
+                  settings
+                );
                 const chMeta = getChannelMeta(exp.paymentChannel);
                 const accLabel = resolveExpenseAccountLabel(exp, settings);
                 return (
