@@ -26,6 +26,7 @@ import type {
 import {
   DEFAULT_CUSTOM_CATEGORIES,
   DEFAULT_PURCHASE_SOURCES,
+  DEFAULT_STAT_DIMENSIONS,
   canDeleteRecord,
   canUnilateralUnlock,
   formatAccountDisplay,
@@ -43,6 +44,8 @@ import {
   sanitizeIncomeInput,
   sanitizeMemberEmails,
   sanitizePurchaseSources,
+  sanitizeSplitItems,
+  sanitizeStatDimensions,
 } from './payloadSanitizers';
 
 export interface HouseholdContext {
@@ -79,6 +82,7 @@ export function createDefaultSettings(moveInDate?: string): HouseholdSettings {
       durableAnnualBudget: 25000,
       monthlyOverrides: {},
     },
+    statDimensions: DEFAULT_STAT_DIMENSIONS.map((d) => ({ ...d })),
     customCategories: DEFAULT_CUSTOM_CATEGORIES.map((c) => ({
       ...c,
       subCategories: [...c.subCategories],
@@ -137,9 +141,14 @@ function mapDocToSettings(
           ? (data.monthlyOverrides as HouseholdSettings['budgets']['monthlyOverrides'])
           : {},
     },
+    statDimensions: sanitizeStatDimensions(
+      data.statDimensions,
+      fallback.statDimensions
+    ),
     customCategories: sanitizeCustomCategories(
       data.customCategories,
-      fallback.customCategories
+      fallback.customCategories,
+      sanitizeStatDimensions(data.statDimensions, fallback.statDimensions)
     ),
     purchaseSources: sanitizePurchaseSources(
       data.purchaseSources,
@@ -227,6 +236,7 @@ export async function resolveOrCreateHousehold(
       fixedBudget: defaults.budgets.fixedBudget,
       durableAnnualBudget: defaults.budgets.durableAnnualBudget,
       monthlyOverrides: {},
+      statDimensions: defaults.statDimensions,
       customCategories: defaults.customCategories,
       purchaseSources: defaults.purchaseSources,
       createdAt: serverTimestamp(),
@@ -353,6 +363,8 @@ export function subscribeHouseholdData(
               : undefined,
             purchaseSource: raw.purchaseSource ? String(raw.purchaseSource) : '',
             notes: raw.notes ? String(raw.notes) : '',
+            isMerged: Boolean(raw.isMerged),
+            splitItems: sanitizeSplitItems(raw.splitItems),
             lockByA: Boolean(raw.lockByA),
             lockByB: Boolean(raw.lockByB),
             lockedAtA: raw.lockedAtA ? String(raw.lockedAtA) : null,
@@ -528,6 +540,12 @@ export const firestoreLedgerService = {
           ? payload.purchaseSource
           : existing.purchaseSource || '',
       notes: payload.notes !== undefined ? payload.notes : existing.notes || '',
+      isMerged:
+        payload.isMerged !== undefined ? payload.isMerged : Boolean(existing.isMerged),
+      splitItems:
+        payload.splitItems !== undefined
+          ? payload.splitItems
+          : existing.splitItems || [],
       lockByA: existing.lockByA,
       lockByB: existing.lockByB,
       lockedAtA: existing.lockedAtA || '',
@@ -550,6 +568,8 @@ export const firestoreLedgerService = {
         accountLabelSnapshot: clean.accountLabelSnapshot,
         purchaseSource: clean.purchaseSource,
         notes: clean.notes,
+        isMerged: clean.isMerged,
+        splitItems: clean.splitItems,
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
@@ -898,11 +918,18 @@ export const firestoreLedgerService = {
       clampString(next.partnerB?.name ?? currentSettings.partnerB.name, 40) || '爱人';
 
     const cleanBudgets = sanitizeBudgets(next.budgets, currentSettings.budgets);
+    const cleanDimensions = sanitizeStatDimensions(
+      next.statDimensions !== undefined
+        ? next.statDimensions
+        : currentSettings.statDimensions,
+      currentSettings.statDimensions
+    );
     const cleanCategories = sanitizeCustomCategories(
       next.customCategories !== undefined
         ? next.customCategories
         : currentSettings.customCategories,
-      currentSettings.customCategories
+      currentSettings.customCategories,
+      cleanDimensions
     );
     const cleanSources = sanitizePurchaseSources(
       next.purchaseSources !== undefined
@@ -946,6 +973,7 @@ export const firestoreLedgerService = {
           fixedBudget: cleanBudgets.fixedBudget,
           durableAnnualBudget: cleanBudgets.durableAnnualBudget,
           monthlyOverrides: cleanBudgets.monthlyOverrides,
+          statDimensions: cleanDimensions,
           customCategories: cleanCategories,
           purchaseSources: cleanSources,
           updatedAt: serverTimestamp(),
@@ -993,6 +1021,7 @@ export const firestoreLedgerService = {
           fixedBudget: cleanBudgets.fixedBudget,
           durableAnnualBudget: cleanBudgets.durableAnnualBudget,
           monthlyOverrides: cleanBudgets.monthlyOverrides,
+          statDimensions: cleanDimensions,
           customCategories: cleanCategories,
           purchaseSources: cleanSources,
           updatedAt: serverTimestamp(),

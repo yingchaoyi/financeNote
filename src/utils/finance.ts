@@ -12,6 +12,9 @@ import type {
   PayerType,
   PaymentAccount,
   PaymentChannel,
+  StatDimension,
+  StatDimensionColorToken,
+  StatDimensionRole,
 } from '../types/ledger';
 
 export interface MajorCategoryMeta {
@@ -110,6 +113,137 @@ export const DEFAULT_PURCHASE_SOURCES: string[] = [
   '闲鱼',
 ];
 
+export const STAT_DIMENSION_COLORS: Record<
+  StatDimensionColorToken,
+  { label: string; badgeClass: string; textClass: string; hex: string }
+> = {
+  teal: {
+    label: '青绿色',
+    badgeClass:
+      'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800',
+    textClass: 'text-teal-700 dark:text-teal-400',
+    hex: '#0D9488',
+  },
+  indigo: {
+    label: '靛蓝色',
+    badgeClass:
+      'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800',
+    textClass: 'text-indigo-700 dark:text-indigo-400',
+    hex: '#4F46E5',
+  },
+  amber: {
+    label: '琥珀橙',
+    badgeClass:
+      'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+    textClass: 'text-amber-700 dark:text-amber-400',
+    hex: '#D97706',
+  },
+  rose: {
+    label: '玫红色',
+    badgeClass:
+      'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800',
+    textClass: 'text-rose-700 dark:text-rose-400',
+    hex: '#E11D48',
+  },
+  emerald: {
+    label: '翡翠绿',
+    badgeClass:
+      'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+    textClass: 'text-emerald-700 dark:text-emerald-400',
+    hex: '#059669',
+  },
+  sky: {
+    label: '天蓝色',
+    badgeClass:
+      'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800',
+    textClass: 'text-sky-700 dark:text-sky-400',
+    hex: '#0284C7',
+  },
+  violet: {
+    label: '紫罗兰',
+    badgeClass:
+      'bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800',
+    textClass: 'text-violet-700 dark:text-violet-400',
+    hex: '#7C3AED',
+  },
+  slate: {
+    label: '中性灰',
+    badgeClass:
+      'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+    textClass: 'text-slate-700 dark:text-slate-300',
+    hex: '#475569',
+  },
+};
+
+export const STAT_DIMENSION_ROLE_OPTIONS: Array<{
+  role: StatDimensionRole;
+  label: string;
+  shortHint: string;
+}> = [
+  {
+    role: 'daily',
+    label: '计入月度生活预算（日常维持）',
+    shortHint: '归入日常维持 · 计入生活预算',
+  },
+  {
+    role: 'fixed',
+    label: '计入固定周期预算（日常维持）',
+    shortHint: '归入日常维持 · 计入固定预算',
+  },
+  {
+    role: 'durable',
+    label: '独立剥离统计（不拉高日常均摊）',
+    shortHint: '独立剥离 · 不计入日常维持',
+  },
+];
+
+export const DEFAULT_STAT_DIMENSIONS: StatDimension[] = [
+  {
+    id: 'daily',
+    label: '归入日常消费（计入月度生活预算）',
+    shortLabel: '归入日常消费',
+    role: 'daily',
+    colorToken: 'teal',
+  },
+  {
+    id: 'fixed',
+    label: '归入固定及周期支出（计入固定预算）',
+    shortLabel: '归入固定周期',
+    role: 'fixed',
+    colorToken: 'indigo',
+  },
+  {
+    id: 'durable',
+    label: '归入一次性耐用品（独立剥离统计）',
+    shortLabel: '归入一次性耐用品',
+    role: 'durable',
+    colorToken: 'amber',
+  },
+];
+
+export function getEffectiveStatDimensions(
+  settings?: Partial<HouseholdSettings>
+): StatDimension[] {
+  if (settings?.statDimensions && settings.statDimensions.length > 0) {
+    return settings.statDimensions;
+  }
+  return DEFAULT_STAT_DIMENSIONS.map((d) => ({ ...d }));
+}
+
+export function resolveStatDimensionMeta(
+  statGroupId: string | undefined,
+  settings?: Partial<HouseholdSettings>
+): StatDimension {
+  const dimensions = getEffectiveStatDimensions(settings);
+  if (statGroupId) {
+    const found = dimensions.find((d) => d.id === statGroupId);
+    if (found) return found;
+    const defaultFound = DEFAULT_STAT_DIMENSIONS.find((d) => d.id === statGroupId);
+    if (defaultFound) return defaultFound;
+  }
+  return dimensions[0] || DEFAULT_STAT_DIMENSIONS[0];
+}
+
 export const DEFAULT_CUSTOM_CATEGORIES: CustomMajorCategory[] = [
   {
     id: 'daily',
@@ -169,6 +303,9 @@ export function resolveExpenseMajorCategoryMeta(
 ): {
   id: string;
   statGroup: MajorCategory;
+  statDimensionId: string;
+  statDimensionLabel: string;
+  statDimensionColor: StatDimensionColorToken;
   icon: string;
   label: string;
   shortLabel: string;
@@ -181,7 +318,15 @@ export function resolveExpenseMajorCategoryMeta(
       ? categories.find((c) => c.id === exp.majorCategoryId)
       : undefined) ||
     categories.find((c) => c.id === exp.majorCategory);
-  const base = MAJOR_CATEGORIES[matched?.statGroup || exp.majorCategory];
+  const dimension = resolveStatDimensionMeta(
+    matched?.statGroup || exp.majorCategory,
+    settings
+  );
+  const effectiveStatGroup: MajorCategory = matched
+    ? dimension.role
+    : exp.majorCategory;
+  const base = MAJOR_CATEGORIES[effectiveStatGroup];
+  const colorMeta = STAT_DIMENSION_COLORS[dimension.colorToken] || STAT_DIMENSION_COLORS.teal;
   const label = matched?.label || exp.majorCategoryLabel?.trim() || base.label;
   const shortLabel =
     matched?.shortLabel ||
@@ -190,13 +335,62 @@ export function resolveExpenseMajorCategoryMeta(
 
   return {
     id: matched?.id || exp.majorCategory,
-    statGroup: matched?.statGroup || exp.majorCategory,
+    statGroup: effectiveStatGroup,
+    statDimensionId: dimension.id,
+    statDimensionLabel: dimension.shortLabel,
+    statDimensionColor: dimension.colorToken,
     icon: matched?.icon || base.icon,
     label,
     shortLabel,
-    textColor: base.textColor,
-    color: base.color,
+    textColor: matched ? colorMeta.textClass : base.textColor,
+    color: matched ? colorMeta.hex : base.color,
   };
+}
+
+export function getMergedSplitSummary(
+  exp: Pick<ExpenseRecord, 'amount' | 'isMerged' | 'splitItems'>
+): { splitCount: number; splitSum: number; remaining: number } {
+  const items = Array.isArray(exp.splitItems) ? exp.splitItems : [];
+  const splitSum = roundCents(
+    items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+  );
+  const remaining = roundCents((Number(exp.amount) || 0) - splitSum);
+  return {
+    splitCount: items.length,
+    splitSum,
+    remaining,
+  };
+}
+
+/**
+ * Expands merged orders into their individual split line items for category/chart/statistical aggregation.
+ * Merged orders with 0 split items fall back to the parent record until split items are added.
+ */
+export function expandExpensesForStats(expenses: ExpenseRecord[]): ExpenseRecord[] {
+  const expanded: ExpenseRecord[] = [];
+  for (const exp of expenses) {
+    if (exp.isMerged && Array.isArray(exp.splitItems) && exp.splitItems.length > 0) {
+      for (const item of exp.splitItems) {
+        expanded.push({
+          ...exp,
+          id: `${exp.id}::${item.id}`,
+          title: item.title,
+          majorCategory: item.majorCategory,
+          majorCategoryId: item.majorCategoryId,
+          majorCategoryLabel: item.majorCategoryLabel,
+          subCategory: item.subCategory,
+          amount: Number(item.amount) || 0,
+          purchaseSource: item.purchaseSource || '',
+          notes: item.notes || '',
+          isMerged: false,
+          splitItems: undefined,
+        });
+      }
+    } else {
+      expanded.push(exp);
+    }
+  }
+  return expanded;
 }
 
 export function formatCurrency(value: number): string {
@@ -519,6 +713,15 @@ export interface PeriodSummary {
     amount: number;
     count: number;
   }>;
+  dimensionTotals: Array<{
+    id: string;
+    label: string;
+    shortLabel: string;
+    role: StatDimensionRole;
+    colorToken: StatDimensionColorToken;
+    amount: number;
+    count: number;
+  }>;
   paymentSummary: PaymentSummary;
   lockedCount: number;
   dualLockedCount: number;
@@ -556,6 +759,8 @@ export function calculatePeriodSummary(
       ? incomes
       : incomes.filter((i) => getMonthKey(i.date) === monthKey);
 
+  const statExpenses = expandExpensesForStats(filteredExpenses);
+
   let dailyTotal = 0;
   let fixedTotal = 0;
   let durableTotal = 0;
@@ -566,16 +771,59 @@ export function calculatePeriodSummary(
     string,
     { majorCategory: MajorCategory; subCategory: string; amount: number; count: number }
   >();
+  const configuredDimensions = getEffectiveStatDimensions(settings);
+  const dimMap = new Map<
+    string,
+    {
+      id: string;
+      label: string;
+      shortLabel: string;
+      role: StatDimensionRole;
+      colorToken: StatDimensionColorToken;
+      amount: number;
+      count: number;
+    }
+  >();
+  for (const dim of configuredDimensions) {
+    dimMap.set(dim.id, {
+      id: dim.id,
+      label: dim.label,
+      shortLabel: dim.shortLabel,
+      role: dim.role,
+      colorToken: dim.colorToken,
+      amount: 0,
+      count: 0,
+    });
+  }
 
   for (const exp of filteredExpenses) {
+    if (exp.lockByA || exp.lockByB) lockedCount += 1;
+    if (exp.lockByA && exp.lockByB) dualLockedCount += 1;
+  }
+
+  for (const exp of statExpenses) {
     const amount = Number(exp.amount) || 0;
-    const statGroup = resolveExpenseMajorCategoryMeta(exp, settings).statGroup;
+    const resolvedMeta = resolveExpenseMajorCategoryMeta(exp, settings);
+    const statGroup = resolvedMeta.statGroup;
     if (statGroup === 'daily') dailyTotal += amount;
     else if (statGroup === 'fixed') fixedTotal += amount;
     else if (statGroup === 'durable') durableTotal += amount;
 
-    if (exp.lockByA || exp.lockByB) lockedCount += 1;
-    if (exp.lockByA && exp.lockByB) dualLockedCount += 1;
+    const existingDim = dimMap.get(resolvedMeta.statDimensionId);
+    if (existingDim) {
+      existingDim.amount = roundCents(existingDim.amount + amount);
+      existingDim.count += 1;
+    } else {
+      dimMap.set(resolvedMeta.statDimensionId, {
+        id: resolvedMeta.statDimensionId,
+        label: resolvedMeta.statDimensionLabel,
+        shortLabel: resolvedMeta.statDimensionLabel,
+        role: statGroup,
+        colorToken: resolvedMeta.statDimensionColor,
+        amount: roundCents(amount),
+        count: 1,
+      });
+    }
 
     const key = `${statGroup}::${exp.subCategory}`;
     const existing = subMap.get(key);
@@ -647,7 +895,8 @@ export function calculatePeriodSummary(
     fixedBudgetRatio: fixedBudget > 0 ? fixedTotal / fixedBudget : 0,
     routineBudgetRatio: routineBudget > 0 ? routineLivingTotal / routineBudget : 0,
     subCategoryTotals: Array.from(subMap.values()).sort((a, b) => b.amount - a.amount),
-    paymentSummary: calculatePaymentSummary(filteredExpenses, accounts),
+    dimensionTotals: Array.from(dimMap.values()),
+    paymentSummary: calculatePaymentSummary(statExpenses, accounts),
     lockedCount,
     dualLockedCount,
     itemCount: filteredExpenses.length,
@@ -704,7 +953,8 @@ export function calculateAnnualSummary(
     };
   });
 
-  for (const exp of expenses) {
+  const statExpenses = expandExpensesForStats(expenses);
+  for (const exp of statExpenses) {
     if (getYearKey(exp.date) !== year) continue;
     const monthIndex = Number(exp.date.slice(5, 7)) - 1;
     if (monthIndex < 0 || monthIndex > 11) continue;
@@ -825,9 +1075,13 @@ export const SUBCATEGORY_ICONS: Record<string, string> = {
 };
 
 export function getExpenseIcon(
-  exp: Pick<ExpenseRecord, 'majorCategory' | 'majorCategoryId' | 'majorCategoryLabel' | 'subCategory'>,
+  exp: Pick<
+    ExpenseRecord,
+    'majorCategory' | 'majorCategoryId' | 'majorCategoryLabel' | 'subCategory' | 'isMerged'
+  >,
   settings?: Partial<HouseholdSettings>
 ): string {
+  if (exp.isMerged) return '📦';
   return (
     SUBCATEGORY_ICONS[exp.subCategory] ||
     resolveExpenseMajorCategoryMeta(exp, settings).icon
@@ -1006,25 +1260,26 @@ export function generateExpensesCsv(
   const incomes = options?.incomes || [];
   const periodLabel = options?.periodLabel || '全部消费记录';
 
+  const statExpenses = expandExpensesForStats(expenses);
   const dailyTotal = roundCents(
-    expenses
+    statExpenses
       .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'daily')
       .reduce((s, e) => s + e.amount, 0)
   );
   const fixedTotal = roundCents(
-    expenses
+    statExpenses
       .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'fixed')
       .reduce((s, e) => s + e.amount, 0)
   );
   const durableTotal = roundCents(
-    expenses
+    statExpenses
       .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable')
       .reduce((s, e) => s + e.amount, 0)
   );
   const routineTotal = roundCents(dailyTotal + fixedTotal);
   const grandTotal = roundCents(routineTotal + durableTotal);
   const incomeTotal = roundCents(incomes.reduce((s, i) => s + i.amount, 0));
-  const paymentSummary = calculatePaymentSummary(expenses, settings.accounts);
+  const paymentSummary = calculatePaymentSummary(statExpenses, settings.accounts);
 
   const escape = (val: string | number) => {
     const str = String(val ?? '');
@@ -1082,14 +1337,12 @@ export function generateExpensesCsv(
     '备注',
   ];
 
-  const rows = expenses.map((e) => {
-    const icon = getExpenseIcon(e, settings);
+  const rows: Array<Array<string | number>> = [];
+  for (const e of expenses) {
     const lockIcon = getLockIcon(e);
-    const majorMeta = resolveExpenseMajorCategoryMeta(e, settings);
     const payerLabel = getPayerLabel(resolveExpensePayer(e, settings.accounts), settings);
     const chMeta = getChannelMeta(e.paymentChannel);
     const accountLabel = resolveExpenseAccountLabel(e, settings);
-    const sourceLabel = getPurchaseSourceLabel(e.purchaseSource);
     const lockLabel =
       e.lockByA && e.lockByB
         ? '双方确认锁定'
@@ -1099,7 +1352,71 @@ export function generateExpensesCsv(
             ? `${settings.partnerB.name}单方锁定`
             : '未锁定';
 
-    return [
+    if (e.isMerged) {
+      const splitItems = Array.isArray(e.splitItems) ? e.splitItems : [];
+      rows.push([
+        '📦',
+        e.date,
+        getWeekdayLabel(e.date),
+        e.title,
+        `📦 合单 (${splitItems.length} 笔明细)`,
+        '合单汇总',
+        e.amount.toFixed(2),
+        getPurchaseSourceLabel(e.purchaseSource),
+        payerLabel,
+        `${chMeta.icon} ${chMeta.label}`,
+        accountLabel,
+        lockIcon,
+        e.lockByA ? '是' : '否',
+        e.lockByB ? '是' : '否',
+        `${lockIcon} ${lockLabel}`,
+        e.notes || '',
+      ]);
+
+      for (const item of splitItems) {
+        const childIcon = getExpenseIcon(
+          {
+            majorCategory: item.majorCategory,
+            majorCategoryId: item.majorCategoryId,
+            majorCategoryLabel: item.majorCategoryLabel,
+            subCategory: item.subCategory,
+          },
+          settings
+        );
+        const childMajor = resolveExpenseMajorCategoryMeta(
+          {
+            majorCategory: item.majorCategory,
+            majorCategoryId: item.majorCategoryId,
+            majorCategoryLabel: item.majorCategoryLabel,
+          },
+          settings
+        );
+        rows.push([
+          childIcon,
+          e.date,
+          getWeekdayLabel(e.date),
+          `  ↳ ${item.title}`,
+          `${childMajor.icon} ${childMajor.shortLabel}`,
+          `${childIcon} ${item.subCategory}`,
+          item.amount.toFixed(2),
+          getPurchaseSourceLabel(item.purchaseSource),
+          payerLabel,
+          `${chMeta.icon} ${chMeta.label}`,
+          accountLabel,
+          lockIcon,
+          e.lockByA ? '是' : '否',
+          e.lockByB ? '是' : '否',
+          `${lockIcon} ${lockLabel}`,
+          item.notes || '',
+        ]);
+      }
+      continue;
+    }
+
+    const icon = getExpenseIcon(e, settings);
+    const majorMeta = resolveExpenseMajorCategoryMeta(e, settings);
+    const sourceLabel = getPurchaseSourceLabel(e.purchaseSource);
+    rows.push([
       icon,
       e.date,
       getWeekdayLabel(e.date),
@@ -1116,8 +1433,8 @@ export function generateExpensesCsv(
       e.lockByB ? '是' : '否',
       `${lockIcon} ${lockLabel}`,
       e.notes || '',
-    ];
-  });
+    ]);
+  }
 
   const allLines = [
     ...summaryRows.map((r) => r.map(escape).join(',')),

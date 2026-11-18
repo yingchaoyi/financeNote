@@ -16,9 +16,11 @@ import {
   ExternalLink,
   Lock,
   Menu,
+  Moon,
   Plus,
   RefreshCw,
   ShieldCheck,
+  Sun,
   Wallet,
 } from 'lucide-react';
 import {
@@ -57,6 +59,7 @@ import type {
   IncomeRecord,
   PartnerId,
   PaymentAccount,
+  SplitExpenseItem,
 } from './types/ledger';
 
 const TAB_LABELS: Record<NavTab, string> = {
@@ -118,11 +121,51 @@ export default function App() {
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Dark / Light theme state synced with <html>.dark & localStorage
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window === 'undefined') return 'light';
+    try {
+      const saved = localStorage.getItem('qiju-theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+      return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      localStorage.setItem('qiju-theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', isDark ? '#020617' : '#f8fafc');
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
   // Entry modal state
   const [entryModalOpen, setEntryModalOpen] = useState(false);
   const [entryMode, setEntryMode] = useState<EntryMode>('expense');
   const [editingExpense, setEditingExpense] = useState<ExpenseRecord | null>(null);
+  const [splitParentExpenseId, setSplitParentExpenseId] = useState<string | null>(null);
+  const [editingSplitItem, setEditingSplitItem] = useState<SplitExpenseItem | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+
+  const splitParentExpense = useMemo(
+    () =>
+      splitParentExpenseId
+        ? expenses.find((e) => e.id === splitParentExpenseId) || null
+        : null,
+    [splitParentExpenseId, expenses]
+  );
 
   // Dual unlock modal state
   const [unlockTarget, setUnlockTarget] = useState<{
@@ -449,6 +492,79 @@ export default function App() {
     }
   };
 
+  const handleConvertToMerged = async (expense: ExpenseRecord) => {
+    if (!householdCtx) return;
+    if (expense.lockByA || expense.lockByB) {
+      showToast('该记录处于锁定状态，请先解锁后再转为合单', 'error');
+      return;
+    }
+    try {
+      await firestoreLedgerService.updateExpense(
+        householdCtx,
+        effectiveSettings,
+        expense,
+        {
+          isMerged: true,
+          subCategory: '合单汇总',
+          splitItems: expense.splitItems || [],
+        }
+      );
+      showToast('已转为合单，点击「合单」标签可展开添加各商品明细');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '转换合单失败', 'error');
+    }
+  };
+
+  const handleSaveSplitItem = async (
+    parentExpense: ExpenseRecord,
+    item: SplitExpenseItem,
+    isEdit: boolean
+  ) => {
+    if (!householdCtx) return;
+    const existing = parentExpense.splitItems || [];
+    const nextItems = isEdit
+      ? existing.map((x) => (x.id === item.id ? item : x))
+      : [...existing, item];
+    await firestoreLedgerService.updateExpense(
+      householdCtx,
+      effectiveSettings,
+      parentExpense,
+      {
+        isMerged: true,
+        splitItems: nextItems,
+      }
+    );
+    showToast(isEdit ? '分单明细已更新并同步云端' : '已添入合单明细并同步云端');
+  };
+
+  const handleDeleteSplitItem = async (
+    parentExpense: ExpenseRecord,
+    itemId: string
+  ) => {
+    if (!householdCtx) return;
+    if (parentExpense.lockByA || parentExpense.lockByB) {
+      showToast('该合单处于锁定状态，请先解锁后再删除明细', 'error');
+      return;
+    }
+    try {
+      const nextItems = (parentExpense.splitItems || []).filter(
+        (x) => x.id !== itemId
+      );
+      await firestoreLedgerService.updateExpense(
+        householdCtx,
+        effectiveSettings,
+        parentExpense,
+        {
+          isMerged: true,
+          splitItems: nextItems,
+        }
+      );
+      showToast('已从合单中移除该明细');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '移除明细失败', 'error');
+    }
+  };
+
   const handleToggleExpenseLock = async (
     id: string,
     action: 'lock' | 'unlock'
@@ -595,11 +711,11 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-6 space-y-3">
-          <div className="h-5 w-40 bg-slate-200 rounded animate-pulse" />
-          <div className="h-4 w-full bg-slate-100 rounded animate-pulse" />
-          <div className="h-4 w-3/4 bg-slate-100 rounded animate-pulse" />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-6">
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 space-y-3">
+          <div className="h-5 w-40 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
+          <div className="h-4 w-full bg-slate-100 dark:bg-slate-800/70 rounded animate-pulse" />
+          <div className="h-4 w-3/4 bg-slate-100 dark:bg-slate-800/70 rounded animate-pulse" />
         </div>
       </div>
     );
@@ -608,44 +724,71 @@ export default function App() {
   // Executive Google Sign-In Gate for persistent cloud storage
   if (!user) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-lg bg-white border border-slate-200 rounded-lg shadow-xs p-7 space-y-5">
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-teal-700 tracking-wide">
-              栖居账本 · 双人共居生活消费管理后台
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-4 sm:p-6 safe-top safe-bottom">
+        <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xs p-5 sm:p-7 space-y-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <div className="text-xs font-medium text-teal-700 dark:text-teal-400 tracking-wide">
+                栖居账本 · 双人共居生活消费管理后台
+              </div>
+              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+                登录您的云端共居账本
+              </h1>
             </div>
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              登录您的云端共居账本
-            </h1>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              连接云端数据库后，您的共居设置、银行卡与支付账户、月度预算以及所有消费记录都将永久保存，刷新页面或重启服务数据不会丢失。
-            </p>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+              title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium shrink-0 transition-colors"
+            >
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  <span>浅色</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-slate-600" />
+                  <span>深色</span>
+                </>
+              )}
+            </button>
           </div>
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed -mt-2">
+            连接云端数据库后，您的共居设置、银行卡与支付账户、月度预算以及所有消费记录都将永久保存，刷新页面或重启服务数据不会丢失。
+          </p>
 
-          <div className="space-y-3 border-t border-b border-slate-100 py-4 text-xs text-slate-700">
+          <div className="space-y-3 border-t border-b border-slate-100 dark:border-slate-800 py-4 text-xs text-slate-700 dark:text-slate-300">
             <div className="flex items-start gap-2.5">
-              <Cloud className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+              <Cloud className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0 mt-0.5" />
               <div>
-                <div className="font-medium text-slate-900">云端实时持久化存储</div>
-                <div className="text-slate-500 mt-0.5">
+                <div className="font-medium text-slate-900 dark:text-slate-100">
+                  云端实时持久化存储
+                </div>
+                <div className="text-slate-500 dark:text-slate-400 mt-0.5">
                   支持伴侣绑定各自 Google 账号跨设备同步同一本账单
                 </div>
               </div>
             </div>
             <div className="flex items-start gap-2.5">
-              <Wallet className="w-4 h-4 text-indigo-700 shrink-0 mt-0.5" />
+              <Wallet className="w-4 h-4 text-indigo-700 dark:text-indigo-400 shrink-0 mt-0.5" />
               <div>
-                <div className="font-medium text-slate-900">三大消费类目严格分离</div>
-                <div className="text-slate-500 mt-0.5">
-                  区分日常消费、固定周期与一次性耐用品，不歪曲日常月生活成本
+                <div className="font-medium text-slate-900 dark:text-slate-100">
+                  三大消费类目严格分离 · 支持合单分拆
+                </div>
+                <div className="text-slate-500 dark:text-slate-400 mt-0.5">
+                  区分日常消费、固定周期与一次性耐用品，支持合单拆分为独立商品明细统计
                 </div>
               </div>
             </div>
             <div className="flex items-start gap-2.5">
-              <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <div className="font-medium text-slate-900">双人共锁防误删机制</div>
-                <div className="text-slate-500 mt-0.5">
+                <div className="font-medium text-slate-900 dark:text-slate-100">
+                  双人共锁防误删机制
+                </div>
+                <div className="text-slate-500 dark:text-slate-400 mt-0.5">
                   双方确认上锁后禁止单方编辑或删除，需双方共同解锁
                 </div>
               </div>
@@ -656,17 +799,20 @@ export default function App() {
             <div
               role="region"
               aria-label="域名授权提示"
-              className="p-4 bg-amber-50/80 border border-amber-200 rounded-md space-y-3 text-xs text-slate-700"
+              className="p-4 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-md space-y-3 text-xs text-slate-700 dark:text-slate-300"
             >
               <div className="flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <div className="font-semibold text-slate-900">
+                <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100 break-all">
                     当前访问域名（{currentHostname}）未在 Firebase 授权列表中
                   </div>
-                  <p className="text-slate-600 leading-relaxed">
+                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
                     Google 登录要求发起页面的域名已添加到 Firebase 授权域名。直接在当前域名弹窗会显示
-                    <span className="font-mono text-slate-800"> The requested action is invalid.</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-200">
+                      {' '}
+                      The requested action is invalid.
+                    </span>
                     。请选择以下任一方式登录：
                   </p>
                 </div>
@@ -674,7 +820,7 @@ export default function App() {
 
               {preferredAuthorizedOrigins.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="font-medium text-slate-800">
+                  <div className="font-medium text-slate-800 dark:text-slate-200">
                     方式一：直接通过已授权的云端地址打开（推荐）
                   </div>
                   <div className="space-y-1.5">
@@ -684,37 +830,39 @@ export default function App() {
                         href={origin.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex items-center justify-between gap-2 px-3 py-2 bg-white border border-amber-200 rounded hover:border-slate-400 transition-colors"
+                        className="flex items-center justify-between gap-2 px-3 py-2 bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/60 rounded hover:border-slate-400 dark:hover:border-slate-600 transition-colors"
                       >
                         <div className="min-w-0">
-                          <div className="font-medium text-slate-900">{origin.label}</div>
-                          <div className="text-[11px] text-slate-500 truncate font-mono">
+                          <div className="font-medium text-slate-900 dark:text-slate-100">
+                            {origin.label}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
                             {origin.hostname}
                           </div>
                         </div>
-                        <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <ExternalLink className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                       </a>
                     ))}
                   </div>
                 </div>
               )}
 
-              <div className="space-y-1.5 pt-1 border-t border-amber-200/70">
-                <div className="font-medium text-slate-800">
+              <div className="space-y-1.5 pt-1 border-t border-amber-200/70 dark:border-amber-800/50">
+                <div className="font-medium text-slate-800 dark:text-slate-200">
                   方式二：将当前域名添加到 Firebase 授权列表
                 </div>
                 <div className="flex items-center gap-2">
-                  <code className="flex-1 px-2.5 py-1.5 bg-white border border-amber-200 rounded font-mono text-[11px] text-slate-800 truncate">
+                  <code className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/60 rounded font-mono text-[11px] text-slate-800 dark:text-slate-200 truncate">
                     {currentHostname}
                   </code>
                   <button
                     type="button"
                     onClick={handleCopyHostname}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded text-[11px] font-medium text-slate-700 hover:bg-slate-50 shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
                   >
                     {copiedHostname ? (
                       <>
-                        <Check className="w-3 h-3 text-teal-700" />
+                        <Check className="w-3 h-3 text-teal-700 dark:text-teal-400" />
                         <span>已复制</span>
                       </>
                     ) : (
@@ -725,13 +873,13 @@ export default function App() {
                     )}
                   </button>
                 </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed">
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
                   前往{' '}
                   <a
                     href={firebaseConsoleAuthUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="underline font-medium text-slate-800 hover:text-teal-700"
+                    className="underline font-medium text-slate-800 dark:text-slate-200 hover:text-teal-700 dark:hover:text-teal-400"
                   >
                     Firebase Console → Authentication → Settings → Authorized domains
                   </a>
@@ -744,7 +892,7 @@ export default function App() {
           {authError && (
             <div
               role="alert"
-              className="px-3 py-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md leading-relaxed"
+              className="px-3 py-2 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/60 rounded-md leading-relaxed"
             >
               {authError}
             </div>
@@ -755,7 +903,7 @@ export default function App() {
               type="button"
               onClick={() => void handleSignIn(false)}
               disabled={authBusy || !isDomainAuthorized}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 rounded-md hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>
@@ -774,9 +922,9 @@ export default function App() {
                     href={typeof window !== 'undefined' ? window.location.href : '#'}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md hover:bg-slate-100 transition-colors"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
                   >
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                     <span>手机/弹窗失败？在新标签页打开登录</span>
                   </a>
                 ) : (
@@ -784,7 +932,7 @@ export default function App() {
                     type="button"
                     onClick={() => void handleRedirectSignIn()}
                     disabled={authBusy}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md hover:bg-slate-100 disabled:opacity-50 transition-colors"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors"
                   >
                     <span>弹窗失败？改用整页跳转登录</span>
                   </button>
@@ -794,7 +942,7 @@ export default function App() {
                   type="button"
                   onClick={() => void handleSignIn(true)}
                   disabled={authBusy}
-                  className="inline-flex items-center justify-center px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md disabled:opacity-50 transition-colors"
+                  className="inline-flex items-center justify-center px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md disabled:opacity-50 transition-colors"
                 >
                   切换其他 Google 账号
                 </button>
@@ -806,7 +954,7 @@ export default function App() {
                 type="button"
                 onClick={() => void refreshAuthorizedDomains()}
                 disabled={checkingDomain}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-60 transition-colors"
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 transition-colors"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${checkingDomain ? 'animate-spin' : ''}`}
@@ -824,14 +972,14 @@ export default function App() {
 
   if (loadingLedger || !householdCtx) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-6 space-y-3">
-          <div className="text-xs font-medium text-slate-500">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-6">
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 space-y-3">
+          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
             正在同步云端账本数据...
           </div>
-          <div className="h-5 w-44 bg-slate-200 rounded animate-pulse" />
-          <div className="h-4 w-full bg-slate-100 rounded animate-pulse" />
-          <div className="h-4 w-3/4 bg-slate-100 rounded animate-pulse" />
+          <div className="h-5 w-44 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
+          <div className="h-4 w-full bg-slate-100 dark:bg-slate-800/70 rounded animate-pulse" />
+          <div className="h-4 w-3/4 bg-slate-100 dark:bg-slate-800/70 rounded animate-pulse" />
         </div>
       </div>
     );
@@ -839,21 +987,23 @@ export default function App() {
 
   if (loadError) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="bg-white border border-slate-200 rounded-lg p-6 max-w-md w-full text-center space-y-4">
-          <p className="text-sm text-red-700 break-words">{loadError}</p>
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4 sm:p-6">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 max-w-md w-full text-center space-y-4">
+          <p className="text-sm text-red-700 dark:text-red-400 break-words">
+            {loadError}
+          </p>
           <div className="flex items-center justify-center gap-3">
             <button
               type="button"
               onClick={() => user && initHousehold(user)}
-              className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800"
+              className="px-4 py-2 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 rounded-md hover:bg-slate-800 dark:hover:bg-white"
             >
               重新加载
             </button>
             <button
               type="button"
               onClick={handleSignOut}
-              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700"
             >
               切换账号
             </button>
@@ -864,7 +1014,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex overflow-x-hidden">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -877,38 +1027,42 @@ export default function App() {
         onSignOut={handleSignOut}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar Contract: Breadcrumb on left, Month filter + Primary CTA on right */}
-        <header className="h-15 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Top Bar Contract: Breadcrumb on left, Theme/Month filter + Primary CTA on right */}
+        <header className="min-h-14 sm:min-h-15 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 safe-top flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="打开导航菜单"
-              className="lg:hidden p-2 -ml-1 rounded-md text-slate-600 hover:bg-slate-100"
+              className="lg:hidden p-2 -ml-1 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-slate-400 hidden sm:inline whitespace-nowrap">
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="text-slate-400 dark:text-slate-500 hidden sm:inline whitespace-nowrap">
                 {effectiveSettings.householdName}
               </span>
-              <span className="text-slate-300 hidden sm:inline">/</span>
-              <h1 className="font-semibold text-slate-900 whitespace-nowrap">
+              <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">
+                /
+              </span>
+              <h1 className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap truncate text-sm sm:text-base">
                 {TAB_LABELS[activeTab]}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {activeTab !== 'annual' && activeTab !== 'settings' && (
               <select
                 aria-label="选择统计月份"
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
-                className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-md bg-white text-slate-800 font-mono-num"
+                className="max-w-[106px] sm:max-w-none px-2 sm:px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-mono-num"
               >
                 {availableMonths.map((m) => (
                   <option key={m} value={m}>
@@ -921,8 +1075,23 @@ export default function App() {
 
             <button
               type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+              title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+              className="p-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0 transition-colors"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setExportModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
+              aria-label="导出报表"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">导出报表</span>
@@ -932,10 +1101,12 @@ export default function App() {
               type="button"
               onClick={() => {
                 setEditingExpense(null);
+                setSplitParentExpenseId(null);
+                setEditingSplitItem(null);
                 setEntryMode('expense');
                 setEntryModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 rounded-md hover:bg-slate-800 dark:hover:bg-white whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>记一笔</span>
@@ -944,7 +1115,7 @@ export default function App() {
         </header>
 
         {/* Main Content Viewport */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1320px] w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-6 safe-bottom max-w-[1320px] w-full mx-auto">
           {activeTab === 'overview' && (
             <OverviewView
               expenses={expenses}
@@ -955,6 +1126,8 @@ export default function App() {
               onNavigate={setActiveTab}
               onOpenNewEntry={() => {
                 setEditingExpense(null);
+                setSplitParentExpenseId(null);
+                setEditingSplitItem(null);
                 setEntryMode('expense');
                 setEntryModalOpen(true);
               }}
@@ -971,16 +1144,22 @@ export default function App() {
               activePartner={activePartner}
               onAddExpense={() => {
                 setEditingExpense(null);
+                setSplitParentExpenseId(null);
+                setEditingSplitItem(null);
                 setEntryMode('expense');
                 setEntryModalOpen(true);
               }}
               onAddIncome={() => {
                 setEditingExpense(null);
+                setSplitParentExpenseId(null);
+                setEditingSplitItem(null);
                 setEntryMode('income');
                 setEntryModalOpen(true);
               }}
               onEditExpense={(exp) => {
                 setEditingExpense(exp);
+                setSplitParentExpenseId(null);
+                setEditingSplitItem(null);
                 setEntryMode('expense');
                 setEntryModalOpen(true);
               }}
@@ -1005,6 +1184,22 @@ export default function App() {
                 })
               }
               onBulkLockMonth={handleBulkLockMonth}
+              onConvertToMerged={handleConvertToMerged}
+              onAddSplitItem={(parentExp) => {
+                setEditingExpense(null);
+                setSplitParentExpenseId(parentExp.id);
+                setEditingSplitItem(null);
+                setEntryMode('expense');
+                setEntryModalOpen(true);
+              }}
+              onEditSplitItem={(parentExp, item) => {
+                setEditingExpense(null);
+                setSplitParentExpenseId(parentExp.id);
+                setEditingSplitItem(item);
+                setEntryMode('expense');
+                setEntryModalOpen(true);
+              }}
+              onDeleteSplitItem={handleDeleteSplitItem}
             />
           )}
 
@@ -1013,6 +1208,7 @@ export default function App() {
               expenses={expenses}
               incomes={incomes}
               settings={effectiveSettings}
+              isDark={theme === 'dark'}
             />
           )}
 
@@ -1051,14 +1247,19 @@ export default function App() {
         open={entryModalOpen}
         initialMode={entryMode}
         editingExpense={editingExpense}
+        splitParentExpense={splitParentExpense}
+        editingSplitItem={editingSplitItem}
         activePartner={activePartner}
         settings={effectiveSettings}
         defaultMonth={selectedMonth}
         onClose={() => {
           setEntryModalOpen(false);
           setEditingExpense(null);
+          setSplitParentExpenseId(null);
+          setEditingSplitItem(null);
         }}
         onSaveExpense={handleSaveExpense}
+        onSaveSplitItem={handleSaveSplitItem}
         onSaveIncome={handleSaveIncome}
         onQuickAddAccount={handleAddAccount}
       />
@@ -1088,18 +1289,18 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className={`fixed top-18 right-4 sm:right-6 z-50 flex items-center gap-3 px-4 py-2.5 rounded-md shadow-lg text-xs font-medium border max-w-sm ${
+          className={`fixed top-16 sm:top-18 right-3 sm:right-6 z-50 flex items-center gap-3 px-4 py-2.5 rounded-md shadow-lg text-xs font-medium border max-w-[calc(100vw-24px)] sm:max-w-sm ${
             toast.type === 'error'
-              ? 'bg-red-50 text-red-800 border-red-200'
-              : 'bg-slate-900 text-white border-slate-800'
+              ? 'bg-red-50 dark:bg-red-950/90 text-red-800 dark:text-red-200 border-red-200 dark:border-red-900'
+              : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-800 dark:border-slate-200'
           }`}
         >
-          <span>{toast.text}</span>
+          <span className="break-words">{toast.text}</span>
           <button
             type="button"
             onClick={() => setToast(null)}
             aria-label="关闭提示"
-            className="opacity-70 hover:opacity-100 text-xs leading-none"
+            className="opacity-70 hover:opacity-100 text-xs leading-none shrink-0"
           >
             ✕
           </button>

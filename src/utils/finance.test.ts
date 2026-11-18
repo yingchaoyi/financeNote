@@ -8,20 +8,24 @@ import {
   calculatePeriodSummary,
   canDeleteRecord,
   canUnilateralUnlock,
+  expandExpensesForStats,
   filterExpensesByGranularity,
   filterIncomesByGranularity,
   generateExpensesCsv,
   getAccountTypeMeta,
   getEffectiveCategories,
   getEffectivePurchaseSources,
+  getEffectiveStatDimensions,
   getIsoWeekKey,
   getLockStatus,
+  getMergedSplitSummary,
   getPeriodLabel,
   getPurchaseSourceLabel,
   getWeekRange,
   parseCustomDateRange,
   resolveExpenseMajorCategoryMeta,
   resolveExpensePayer,
+  resolveStatDimensionMeta,
 } from './finance';
 import type {
   BudgetConfig,
@@ -498,4 +502,205 @@ test('account owner and custom category edits propagate dynamically to existing 
   assert.ok(csv.includes('共同账户'));
   assert.ok(csv.includes('大件耐用品（新名称）'));
 });
+
+test('merged orders expand splitItems in stats, annual totals, and CSV export without double counting', () => {
+  const settings: HouseholdSettings = {
+    householdName: '测试账本',
+    moveInDate: '2026-11-01',
+    partnerA: { id: 'A', name: '比卡超' },
+    partnerB: { id: 'B', name: '波加曼' },
+    accounts: sampleAccounts,
+    budgets: baseBudgets,
+  };
+
+  const mergedOrder = makeExpense({
+    id: 'merged-1',
+    date: '2026-11-13',
+    title: '王伟东 网上消费',
+    majorCategory: 'durable',
+    majorCategoryId: 'durable',
+    majorCategoryLabel: '耐用品/一次性',
+    subCategory: '合单汇总',
+    amount: 589.4,
+    payer: 'shared',
+    paymentChannel: 'alipay',
+    accountId: 'acc-shared',
+    isMerged: true,
+    splitItems: [
+      {
+        id: 'sp-1',
+        title: '韩国不粘锅 HAPPY CALL',
+        majorCategory: 'durable',
+        majorCategoryId: 'durable',
+        majorCategoryLabel: '耐用品/一次性',
+        subCategory: '厨房设备',
+        amount: 298,
+        purchaseSource: '淘宝',
+        notes: '主锅',
+      },
+      {
+        id: 'sp-2',
+        title: '陈可乐精铁炒锅 + 纸巾',
+        majorCategory: 'daily',
+        majorCategoryId: 'daily',
+        majorCategoryLabel: '日常消费',
+        subCategory: '日用百货',
+        amount: 200,
+        purchaseSource: '天猫',
+        notes: '',
+      },
+    ],
+  });
+
+  // Remaining unallocated amount: 589.4 - (298 + 200) = 91.4
+  const splitSummary = getMergedSplitSummary(mergedOrder);
+  assert.equal(splitSummary.splitSum, 498);
+  assert.equal(splitSummary.remaining, 91.4);
+  assert.equal(splitSummary.splitCount, 2);
+
+  // Merged order with 0 split items falls back to parent until items are added
+  const emptyMerged = makeExpense({
+    id: 'merged-empty',
+    date: '2026-11-14',
+    title: '待拆分京东合单',
+    majorCategory: 'daily',
+    subCategory: '合单汇总',
+    amount: 100,
+    payer: 'A',
+    isMerged: true,
+    splitItems: [],
+  });
+
+  // Expansion produces the 2 split items from mergedOrder + 1 fallback parent from emptyMerged
+  const expanded = expandExpensesForStats([mergedOrder, emptyMerged]);
+  assert.equal(expanded.length, 3);
+  const expandedSum = expanded.reduce((s, e) => s + e.amount, 0);
+  assert.equal(Math.round(expandedSum * 100) / 100, 598);
+
+  // Period summary tallies split items individually (200 + 100 daily, 298 durable) without double-counting parent
+  const period = calculatePeriodSummary(
+    [mergedOrder, emptyMerged],
+    [],
+    baseBudgets,
+    '2026-11',
+    sampleAccounts,
+    settings
+  );
+  assert.equal(period.dailyTotal, 300);
+  assert.equal(period.durableTotal, 298);
+  assert.equal(period.grandTotalOutflow, 598);
+  assert.equal(period.paymentSummary.paidByShared, 498);
+  assert.equal(period.paymentSummary.paidByA, 100);
+
+  // Annual summary matches expanded split totals (no double-counting parent + children)
+  const annual = calculateAnnualSummary([mergedOrder, emptyMerged], [], '2026', settings);
+  assert.equal(annual.totalDaily, 300);
+  assert.equal(annual.totalDurable, 298);
+  assert.equal(annual.totalOutflow, 598);
+
+  // CSV preserves merged parent marker and indented child rows while keeping accurate KPI total
+  const csv = generateExpensesCsv([mergedOrder], settings);
+  assert.ok(csv.includes('📦 合单 (2 笔明细)'));
+  assert.ok(csv.includes('↳ 韩国不粘锅 HAPPY CALL'));
+  assert.ok(csv.includes('↳ 陈可乐精铁炒锅 + 纸巾'));
+  assert.ok(csv.includes('200.00'));
+  assert.ok(csv.includes('298.00'));
+});
+
+test('custom statistical attribution dimensions resolve roles, colors, and aggregate into dimensionTotals', () => {
+  const settings: HouseholdSettings = {
+    householdName: '测试账本',
+    moveInDate: '2026-11-01',
+    partnerA: { id: 'A', name: '比卡超' },
+    partnerB: { id: 'B', name: '波加曼' },
+    accounts: sampleAccounts,
+    budgets: baseBudgets,
+    statDimensions: [
+      {
+        id: 'daily',
+        label: '归入日常消费（计入月度生活预算）',
+        shortLabel: '归入日常消费',
+        role: 'daily',
+        colorToken: 'teal',
+      },
+      {
+        id: 'dim_pet',
+        label: '归入宠物专项（独立剥离统计）',
+        shortLabel: '归入宠物专项',
+        role: 'durable',
+        colorToken: 'rose',
+      },
+    ],
+    customCategories: [
+      {
+        id: 'daily',
+        statGroup: 'daily',
+        icon: '🛒',
+        label: '日常消费',
+        shortLabel: '日常消费',
+        subCategories: ['买菜生鲜'],
+      },
+      {
+        id: 'cat_pets',
+        statGroup: 'dim_pet',
+        icon: '🐾',
+        label: '宠物养育',
+        shortLabel: '宠物养育',
+        subCategories: ['宠物医疗'],
+      },
+    ],
+  };
+
+  assert.equal(getEffectiveStatDimensions(settings).length, 2);
+  assert.equal(resolveStatDimensionMeta('dim_pet', settings).shortLabel, '归入宠物专项');
+
+  const petExp = makeExpense({
+    id: 'pet-vet',
+    date: '2026-11-18',
+    title: '猫咪年度体检',
+    majorCategory: 'daily',
+    majorCategoryId: 'cat_pets',
+    majorCategoryLabel: '宠物养育',
+    subCategory: '宠物医疗',
+    amount: 650,
+    payer: 'A',
+  });
+  const foodExp = makeExpense({
+    id: 'food-1',
+    date: '2026-11-18',
+    title: '山姆买菜',
+    majorCategory: 'daily',
+    majorCategoryId: 'daily',
+    subCategory: '买菜生鲜',
+    amount: 350,
+    payer: 'B',
+  });
+
+  const resolvedPet = resolveExpenseMajorCategoryMeta(petExp, settings);
+  assert.equal(resolvedPet.statDimensionId, 'dim_pet');
+  assert.equal(resolvedPet.statDimensionLabel, '归入宠物专项');
+  assert.equal(resolvedPet.statDimensionColor, 'rose');
+  // Since dim_pet has role 'durable', it maps into isolated durable bucket rather than routine daily
+  assert.equal(resolvedPet.statGroup, 'durable');
+
+  const period = calculatePeriodSummary(
+    [petExp, foodExp],
+    [],
+    baseBudgets,
+    '2026-11',
+    sampleAccounts,
+    settings
+  );
+  assert.equal(period.dailyTotal, 350);
+  assert.equal(period.durableTotal, 650);
+  assert.equal(period.routineLivingTotal, 350);
+  assert.equal(period.dimensionTotals.length, 2);
+  const petDimSummary = period.dimensionTotals.find((d) => d.id === 'dim_pet');
+  assert.ok(petDimSummary);
+  assert.equal(petDimSummary.amount, 650);
+  assert.equal(petDimSummary.count, 1);
+  assert.equal(petDimSummary.shortLabel, '归入宠物专项');
+});
+
+
 

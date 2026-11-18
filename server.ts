@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import {
   calculatePaymentSummary,
+  expandExpensesForStats,
   filterExpensesByGranularity,
   filterIncomesByGranularity,
   getChannelMeta,
@@ -73,19 +74,20 @@ app.post('/api/export/xlsx', async (req, res) => {
     );
     const periodLabel = getPeriodLabel(granularity, target);
 
-    const dailyTotal = expenses
+    const statExpenses = expandExpensesForStats(expenses);
+    const dailyTotal = statExpenses
       .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'daily')
       .reduce((s, e) => s + e.amount, 0);
-    const fixedTotal = expenses
+    const fixedTotal = statExpenses
       .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'fixed')
       .reduce((s, e) => s + e.amount, 0);
-    const durableTotal = expenses
+    const durableTotal = statExpenses
       .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable')
       .reduce((s, e) => s + e.amount, 0);
     const routineTotal = dailyTotal + fixedTotal;
     const grandTotal = routineTotal + durableTotal;
     const incomeTotal = incomes.reduce((s, i) => s + i.amount, 0);
-    const paymentSummary = calculatePaymentSummary(expenses, settings.accounts || []);
+    const paymentSummary = calculatePaymentSummary(statExpenses, settings.accounts || []);
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = settings.householdName;
@@ -183,16 +185,13 @@ app.post('/api/export/xlsx', async (req, res) => {
     });
 
     for (const e of expenses) {
-      const icon = getExpenseIcon(e, settings);
       const lockIcon = getLockIcon(e);
-      const majorMeta = resolveExpenseMajorCategoryMeta(e, settings);
       const payerLabel = getPayerLabel(
         resolveExpensePayer(e, settings.accounts || []),
         settings
       );
       const chMeta = getChannelMeta(e.paymentChannel);
       const accountLabel = resolveExpenseAccountLabel(e, settings);
-      const sourceLabel = getPurchaseSourceLabel(e.purchaseSource);
       const lockLabel =
         e.lockByA && e.lockByB
           ? '双方确认锁定'
@@ -201,6 +200,82 @@ app.post('/api/export/xlsx', async (req, res) => {
             : e.lockByB
               ? `${settings.partnerB.name}单方锁`
               : '未锁定';
+
+      if (e.isMerged) {
+        const splitItems = Array.isArray(e.splitItems) ? e.splitItems : [];
+        const parentRow = sheet.addRow([
+          '📦',
+          e.date,
+          getWeekdayLabel(e.date),
+          e.title,
+          `📦 合单 (${splitItems.length} 笔明细)`,
+          '合单汇总',
+          e.amount,
+          getPurchaseSourceLabel(e.purchaseSource),
+          payerLabel,
+          `${chMeta.icon} ${chMeta.label}`,
+          accountLabel,
+          `${lockIcon} ${lockLabel}`,
+          e.notes || '',
+        ]);
+        parentRow.getCell(7).numFmt = '¥#,##0.00';
+        parentRow.eachCell((cell) => {
+          cell.font = { bold: true, color: { argb: 'FF1E293B' } };
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFF1F5F9' },
+          };
+        });
+
+        for (const item of splitItems) {
+          const childIcon = getExpenseIcon(
+            {
+              majorCategory: item.majorCategory,
+              majorCategoryId: item.majorCategoryId,
+              majorCategoryLabel: item.majorCategoryLabel,
+              subCategory: item.subCategory,
+            },
+            settings
+          );
+          const childMajor = resolveExpenseMajorCategoryMeta(
+            {
+              majorCategory: item.majorCategory,
+              majorCategoryId: item.majorCategoryId,
+              majorCategoryLabel: item.majorCategoryLabel,
+            },
+            settings
+          );
+          const childRow = sheet.addRow([
+            childIcon,
+            e.date,
+            getWeekdayLabel(e.date),
+            `  ↳ ${item.title}`,
+            `${childMajor.icon} ${childMajor.shortLabel}`,
+            `${childIcon} ${item.subCategory}`,
+            item.amount,
+            getPurchaseSourceLabel(item.purchaseSource),
+            payerLabel,
+            `${chMeta.icon} ${chMeta.label}`,
+            accountLabel,
+            `${lockIcon} ${lockLabel}`,
+            item.notes || '',
+          ]);
+          childRow.getCell(7).numFmt = '¥#,##0.00';
+          childRow.eachCell((cell) => {
+            cell.fill = {
+              type: 'pattern',
+              pattern: 'solid',
+              fgColor: { argb: 'FFFAFAFC' },
+            };
+          });
+        }
+        continue;
+      }
+
+      const icon = getExpenseIcon(e, settings);
+      const majorMeta = resolveExpenseMajorCategoryMeta(e, settings);
+      const sourceLabel = getPurchaseSourceLabel(e.purchaseSource);
 
       const row = sheet.addRow([
         icon,

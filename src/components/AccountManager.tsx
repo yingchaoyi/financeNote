@@ -111,20 +111,23 @@ export function AccountManager({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-6 space-y-5">
       <div>
-        <h2 className="text-base font-semibold text-slate-900">
+        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
           付款账户与银行卡管理
         </h2>
-        <p className="text-xs text-slate-500 mt-1">
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
           记录家庭日常使用的银行卡或共同账户（例如中国银行信用卡、中信储蓄卡），并明确储存账户归属人，记账时可配合微信支付或支付宝直接选用。
         </p>
       </div>
 
       {/* Add Account Form */}
-      <form onSubmit={handleSubmit} className="p-4 bg-slate-50 border border-slate-200 rounded-md space-y-3">
+      <form
+        onSubmit={handleSubmit}
+        className="p-4 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-md space-y-3"
+      >
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-slate-500">快速填入常用卡：</span>
+          <span className="text-slate-500 dark:text-slate-400">快速填入常用卡：</span>
           {PRESET_ACCOUNTS.map((preset) => (
             <button
               key={preset.name}
@@ -136,7 +139,7 @@ export function AccountManager({
                   setOwner('shared');
                 }
               }}
-              className="px-2 py-1 text-xs bg-white border border-slate-200 rounded hover:border-slate-400 text-slate-700"
+              className="px-2 py-1 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded hover:border-slate-400 dark:hover:border-slate-500 text-slate-700 dark:text-slate-200"
             >
               {preset.name}
             </button>
@@ -144,7 +147,7 @@ export function AccountManager({
         </div>
 
         {error && (
-          <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">
+          <div className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded px-3 py-2">
             {error}
           </div>
         )}
@@ -153,7 +156,7 @@ export function AccountManager({
           <div>
             <label
               htmlFor="account-name-input"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
             >
               账户 / 银行卡名称
             </label>
@@ -163,14 +166,14 @@ export function AccountManager({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="如：中国银行信用卡"
-              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md"
+              className="w-full px-3 py-2 text-base sm:text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md"
             />
           </div>
 
           <div>
             <label
               htmlFor="account-type-select"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
             >
               账户类型
             </label>
@@ -178,7 +181,7 @@ export function AccountManager({
               id="account-type-select"
               value={accountType}
               onChange={(e) => setAccountType(e.target.value as AccountType)}
-              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md"
+              className="w-full px-3 py-2 text-base sm:text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md"
             >
               {ACCOUNT_TYPES.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -191,7 +194,7 @@ export function AccountManager({
           <div>
             <label
               htmlFor="account-owner-select"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
             >
               账户归属（谁的账户）
             </label>
@@ -199,7 +202,7 @@ export function AccountManager({
               id="account-owner-select"
               value={owner}
               onChange={(e) => setOwner(e.target.value as PayerType)}
-              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md"
+              className="w-full px-3 py-2 text-base sm:text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md"
             >
               <option value="A">{settings.partnerA.name}</option>
               <option value="B">{settings.partnerB.name}</option>
@@ -210,7 +213,7 @@ export function AccountManager({
           <div>
             <label
               htmlFor="account-last4-input"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
             >
               卡号后四位（可选）
             </label>
@@ -222,12 +225,12 @@ export function AccountManager({
                 value={lastFour}
                 onChange={(e) => setLastFour(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="如 8821"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md font-mono-num"
+                className="w-full px-3 py-2 text-base sm:text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md font-mono-num"
               />
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 rounded-md hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{submitting ? '添加中' : '添加账户'}</span>
@@ -239,7 +242,7 @@ export function AccountManager({
 
       {/* Saved Accounts List */}
       {settings.accounts.length === 0 ? (
-        <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-md">
+        <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-md px-4">
           暂未添加银行卡或专属账户。上方可随时添加「中国银行信用卡」「中信储蓄卡」等账户，并在记一笔时直接选用。
         </div>
       ) : (
@@ -253,22 +256,22 @@ export function AccountManager({
               return (
                 <div
                   key={acc.id}
-                  className="p-3.5 border border-slate-400 rounded-md bg-slate-50 space-y-2.5 sm:col-span-2 lg:col-span-1"
+                  className="p-3.5 border border-slate-400 dark:border-slate-600 rounded-md bg-slate-50 dark:bg-slate-800 space-y-2.5 sm:col-span-2 lg:col-span-1"
                 >
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-100">
                     <span>编辑银行卡 / 账户</span>
                     <button
                       type="button"
                       onClick={cancelEdit}
                       aria-label="取消编辑账户"
-                      className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                      className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
                   {editError && (
-                    <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1">
+                    <div className="text-[11px] text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded px-2 py-1">
                       {editError}
                     </div>
                   )}
@@ -277,7 +280,7 @@ export function AccountManager({
                     <div className="col-span-2">
                       <label
                         htmlFor={`edit-acc-name-${acc.id}`}
-                        className="block text-[11px] text-slate-600 mb-0.5"
+                        className="block text-[11px] text-slate-600 dark:text-slate-400 mb-0.5"
                       >
                         账户名称
                       </label>
@@ -286,14 +289,14 @@ export function AccountManager({
                         type="text"
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                        className="w-full px-2.5 py-1.5 text-base sm:text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded"
                       />
                     </div>
 
                     <div>
                       <label
                         htmlFor={`edit-acc-type-${acc.id}`}
-                        className="block text-[11px] text-slate-600 mb-0.5"
+                        className="block text-[11px] text-slate-600 dark:text-slate-400 mb-0.5"
                       >
                         类型
                       </label>
@@ -301,7 +304,7 @@ export function AccountManager({
                         id={`edit-acc-type-${acc.id}`}
                         value={editType}
                         onChange={(e) => setEditType(e.target.value as AccountType)}
-                        className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                        className="w-full px-2 py-1.5 text-base sm:text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded"
                       >
                         {ACCOUNT_TYPES.map((t) => (
                           <option key={t.id} value={t.id}>
@@ -314,7 +317,7 @@ export function AccountManager({
                     <div>
                       <label
                         htmlFor={`edit-acc-owner-${acc.id}`}
-                        className="block text-[11px] text-slate-600 mb-0.5"
+                        className="block text-[11px] text-slate-600 dark:text-slate-400 mb-0.5"
                       >
                         归属人
                       </label>
@@ -322,7 +325,7 @@ export function AccountManager({
                         id={`edit-acc-owner-${acc.id}`}
                         value={editOwner}
                         onChange={(e) => setEditOwner(e.target.value as PayerType)}
-                        className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                        className="w-full px-2 py-1.5 text-base sm:text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded"
                       >
                         <option value="A">{settings.partnerA.name}</option>
                         <option value="B">{settings.partnerB.name}</option>
@@ -333,7 +336,7 @@ export function AccountManager({
                     <div>
                       <label
                         htmlFor={`edit-acc-last4-${acc.id}`}
-                        className="block text-[11px] text-slate-600 mb-0.5"
+                        className="block text-[11px] text-slate-600 dark:text-slate-400 mb-0.5"
                       >
                         卡号后四位
                       </label>
@@ -346,7 +349,7 @@ export function AccountManager({
                           setEditLastFour(e.target.value.replace(/\D/g, '').slice(0, 4))
                         }
                         placeholder="留空则无"
-                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded font-mono-num"
+                        className="w-full px-2.5 py-1.5 text-base sm:text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded font-mono-num"
                       />
                     </div>
 
@@ -354,7 +357,7 @@ export function AccountManager({
                       <button
                         type="button"
                         onClick={cancelEdit}
-                        className="px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded hover:bg-slate-100"
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-700"
                       >
                         取消
                       </button>
@@ -362,7 +365,7 @@ export function AccountManager({
                         type="button"
                         disabled={editSaving}
                         onClick={() => void handleSaveEdit(acc.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-slate-900 rounded hover:bg-slate-800 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 rounded hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50"
                       >
                         <Check className="w-3 h-3" />
                         <span>{editSaving ? '保存中' : '保存'}</span>
@@ -376,24 +379,24 @@ export function AccountManager({
             return (
               <div
                 key={acc.id}
-                className="p-3.5 border border-slate-200 rounded-md flex items-start justify-between gap-3 bg-white"
+                className="p-3.5 border border-slate-200 dark:border-slate-700 rounded-md flex items-start justify-between gap-3 bg-white dark:bg-slate-800/50"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 truncate">
-                    <CreditCard className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    <CreditCard className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                     <span className="truncate">{acc.name}</span>
                     {acc.lastFour && (
-                      <span className="text-xs font-normal text-slate-400 font-mono-num">
+                      <span className="text-xs font-normal text-slate-400 dark:text-slate-500 font-mono-num">
                         ({acc.lastFour})
                       </span>
                     )}
                   </div>
-                  <div className="mt-1 text-xs text-slate-500 flex items-center gap-2">
+                  <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
                     <span>
                       {typeMeta.icon} {typeMeta.label}
                     </span>
-                    <span className="text-slate-300">·</span>
-                    <span className="text-slate-700 font-medium">
+                    <span className="text-slate-300 dark:text-slate-700">·</span>
+                    <span className="text-slate-700 dark:text-slate-300 font-medium">
                       归属：{ownerLabel}
                     </span>
                   </div>
@@ -405,7 +408,7 @@ export function AccountManager({
                     onClick={() => startEdit(acc)}
                     aria-label={`编辑账户 ${acc.name}`}
                     title="编辑银行卡或账户"
-                    className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded"
+                    className="p-1.5 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                   </button>
@@ -414,7 +417,7 @@ export function AccountManager({
                     onClick={() => onDeleteAccount(acc.id)}
                     aria-label={`删除账户 ${acc.name}`}
                     title="删除账户"
-                    className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded"
+                    className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

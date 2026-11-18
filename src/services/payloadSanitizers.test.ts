@@ -8,6 +8,8 @@ import {
   sanitizeIncomeInput,
   sanitizeMemberEmails,
   sanitizePurchaseSources,
+  sanitizeSplitItems,
+  sanitizeStatDimensions,
 } from './payloadSanitizers';
 
 test('rejects poisoned IDs and oversized or invalid payloads', () => {
@@ -138,4 +140,125 @@ test('sanitizes custom categories, purchase sources, and normalizes 无来源 to
   });
   assert.equal(expWithPlatform.purchaseSource, '京东');
 });
+
+test('sanitizes merged orders and splitItems with rounding and 无来源 normalization', () => {
+  const cleanedSplits = sanitizeSplitItems([
+    {
+      id: 'item_1',
+      title: '  韩国不粘锅  ',
+      majorCategory: 'durable',
+      majorCategoryId: 'durable',
+      majorCategoryLabel: '耐用品/一次性',
+      subCategory: '厨房设备',
+      amount: 298.456,
+      purchaseSource: '无来源',
+      notes: '  主锅 ',
+    },
+    {
+      id: '../invalid-id',
+      title: '自动生成安全ID项',
+      majorCategory: 'daily',
+      subCategory: '日用百货',
+      amount: 50,
+    },
+    {
+      id: 'item_empty_title',
+      title: '   ',
+      majorCategory: 'daily',
+      subCategory: '日用百货',
+      amount: 30,
+    },
+    {
+      id: 'item_zero',
+      title: '零元项',
+      majorCategory: 'daily',
+      subCategory: '日用百货',
+      amount: 0,
+    },
+  ]);
+
+  assert.equal(cleanedSplits.length, 2);
+  assert.equal(cleanedSplits[0].title, '韩国不粘锅');
+  assert.equal(cleanedSplits[0].amount, 298.46);
+  assert.equal(cleanedSplits[0].purchaseSource, '');
+  assert.equal(cleanedSplits[0].notes, '主锅');
+  assert.ok(cleanedSplits[1].id.startsWith('sp-'));
+  assert.equal(cleanedSplits[1].title, '自动生成安全ID项');
+
+  const mergedExp = sanitizeExpenseInput({
+    date: '2026-11-13',
+    title: '王伟东 网上消费',
+    majorCategory: 'durable',
+    subCategory: '',
+    amount: 589.4,
+    payer: 'shared',
+    paymentChannel: 'alipay',
+    isMerged: true,
+    splitItems: cleanedSplits,
+  });
+
+  assert.equal(mergedExp.isMerged, true);
+  assert.equal(mergedExp.subCategory, '合单汇总');
+  assert.equal(mergedExp.splitItems?.length, 2);
+});
+
+test('sanitizes custom statDimensions and preserves custom dimension IDs on categories', () => {
+  const dims = sanitizeStatDimensions([
+    {
+      id: 'daily',
+      label: '归入日常消费（计入月度生活预算）',
+      shortLabel: '归入日常消费',
+      role: 'daily',
+      colorToken: 'teal',
+    },
+    {
+      id: 'dim_pet',
+      label: '归入宠物专项（独立剥离）',
+      shortLabel: '归入宠物专项',
+      role: 'durable',
+      colorToken: 'rose',
+    },
+    {
+      id: '../invalid-dim',
+      label: '非法ID维度',
+      shortLabel: '非法',
+      role: 'daily',
+      colorToken: 'teal',
+    },
+  ]);
+
+  assert.equal(dims.length, 2);
+  assert.equal(dims[1].id, 'dim_pet');
+  assert.equal(dims[1].role, 'durable');
+  assert.equal(dims[1].colorToken, 'rose');
+
+  const catsWithValidCustomDim = sanitizeCustomCategories(
+    [
+      {
+        id: 'cat_pets',
+        statGroup: 'dim_pet',
+        icon: '🐾',
+        label: '宠物养育',
+        shortLabel: '宠物养育',
+        subCategories: ['猫粮', '体检'],
+      },
+      {
+        id: 'cat_orphan',
+        statGroup: 'deleted_dim_id',
+        icon: '🏷️',
+        label: '已删维度兜底',
+        shortLabel: '兜底',
+        subCategories: ['其他'],
+      },
+    ],
+    undefined,
+    dims
+  );
+
+  assert.equal(catsWithValidCustomDim[0].statGroup, 'dim_pet');
+  // Category referencing deleted dimension falls back to first surviving dimension
+  assert.equal(catsWithValidCustomDim[1].statGroup, 'daily');
+});
+
+
 

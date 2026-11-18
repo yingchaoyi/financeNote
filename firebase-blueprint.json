@@ -72,6 +72,10 @@
           "type": "object",
           "description": "Optional per-month budget overrides keyed by YYYY-MM."
         },
+        "statDimensions": {
+          "type": "array",
+          "description": "Bounded list (max 20) of customizable statistical attribution dimensions with accounting role and badge styling."
+        },
         "customCategories": {
           "type": "array",
           "description": "Bounded list (max 20) of customizable major expense categories and their sub-categories."
@@ -235,6 +239,14 @@
         "notes": {
           "type": "string",
           "maxLength": 500
+        },
+        "isMerged": {
+          "type": "boolean",
+          "description": "Whether this expense is a merged bank-card charge containing itemized split items."
+        },
+        "splitItems": {
+          "type": "array",
+          "description": "Bounded list (max 50) of itemized split sub-expenses belonging to a merged order."
         },
         "lockByA": {
           "type": "boolean"

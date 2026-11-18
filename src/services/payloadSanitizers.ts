@@ -6,10 +6,14 @@ import type {
   PartnerId,
   PayerType,
   PaymentChannel,
+  SplitExpenseItem,
+  StatDimension,
+  StatDimensionColorToken,
 } from '../types/ledger';
 import {
   DEFAULT_CUSTOM_CATEGORIES,
   DEFAULT_PURCHASE_SOURCES,
+  DEFAULT_STAT_DIMENSIONS,
 } from '../utils/finance';
 
 const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
@@ -30,6 +34,16 @@ const VALID_ACCOUNT_TYPES: AccountType[] = [
   'debit_card',
   'shared_account',
   'other',
+];
+const VALID_DIMENSION_COLORS: StatDimensionColorToken[] = [
+  'teal',
+  'indigo',
+  'amber',
+  'rose',
+  'emerald',
+  'sky',
+  'violet',
+  'slate',
 ];
 
 export function clampString(val: unknown, maxLength: number): string {
@@ -133,9 +147,63 @@ export function sanitizeBudgets(
   };
 }
 
+export function sanitizeStatDimensions(
+  raw: unknown,
+  fallback: StatDimension[] = DEFAULT_STAT_DIMENSIONS
+): StatDimension[] {
+  const safeFallback =
+    Array.isArray(fallback) && fallback.length > 0
+      ? fallback
+      : DEFAULT_STAT_DIMENSIONS;
+  if (!Array.isArray(raw)) {
+    return safeFallback.map((d) => ({ ...d }));
+  }
+
+  const seenIds = new Set<string>();
+  const cleaned: StatDimension[] = [];
+
+  for (const item of raw.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<StatDimension>;
+    const rawId = clampString(obj.id, 40);
+    const id = rawId && ID_REGEX.test(rawId) ? rawId : '';
+    if (!id || seenIds.has(id)) continue;
+
+    const label = clampString(obj.label, 60);
+    if (!label) continue;
+
+    const shortLabel = clampString(obj.shortLabel, 40) || label.slice(0, 40);
+    const role: MajorCategory = VALID_MAJOR_CATEGORIES.includes(
+      obj.role as MajorCategory
+    )
+      ? (obj.role as MajorCategory)
+      : 'daily';
+    const colorToken: StatDimensionColorToken = VALID_DIMENSION_COLORS.includes(
+      obj.colorToken as StatDimensionColorToken
+    )
+      ? (obj.colorToken as StatDimensionColorToken)
+      : 'teal';
+
+    seenIds.add(id);
+    cleaned.push({
+      id,
+      label,
+      shortLabel,
+      role,
+      colorToken,
+    });
+  }
+
+  if (cleaned.length === 0) {
+    return safeFallback.map((d) => ({ ...d }));
+  }
+  return cleaned;
+}
+
 export function sanitizeCustomCategories(
   raw: unknown,
-  fallback: CustomMajorCategory[] = DEFAULT_CUSTOM_CATEGORIES
+  fallback: CustomMajorCategory[] = DEFAULT_CUSTOM_CATEGORIES,
+  allowedDimensions?: StatDimension[]
 ): CustomMajorCategory[] {
   if (!Array.isArray(raw)) {
     return fallback.map((c) => ({ ...c, subCategories: [...c.subCategories] }));
@@ -143,6 +211,14 @@ export function sanitizeCustomCategories(
 
   const seenIds = new Set<string>();
   const cleaned: CustomMajorCategory[] = [];
+  const validDimSet =
+    allowedDimensions && allowedDimensions.length > 0
+      ? new Set(allowedDimensions.map((d) => d.id))
+      : null;
+  const fallbackStatGroup =
+    allowedDimensions && allowedDimensions.length > 0
+      ? allowedDimensions[0].id
+      : 'daily';
 
   for (const item of raw.slice(0, 20)) {
     if (!item || typeof item !== 'object') continue;
@@ -151,11 +227,13 @@ export function sanitizeCustomCategories(
     const id = rawId && ID_REGEX.test(rawId) ? rawId : '';
     if (!id || seenIds.has(id)) continue;
 
-    const statGroup: MajorCategory = VALID_MAJOR_CATEGORIES.includes(
-      obj.statGroup as MajorCategory
-    )
-      ? (obj.statGroup as MajorCategory)
-      : 'daily';
+    const rawStatGroup = clampString(obj.statGroup, 40);
+    const statGroup =
+      rawStatGroup &&
+      ID_REGEX.test(rawStatGroup) &&
+      (!validDimSet || validDimSet.has(rawStatGroup))
+        ? rawStatGroup
+        : fallbackStatGroup;
 
     const label = clampString(obj.label, 60);
     if (!label) continue;
@@ -211,6 +289,61 @@ export function sanitizePurchaseSources(
   return cleaned;
 }
 
+export function sanitizeSplitItems(raw: unknown): SplitExpenseItem[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: SplitExpenseItem[] = [];
+  const seenIds = new Set<string>();
+
+  for (const entry of raw.slice(0, 50)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const rawId = clampString(item.id, 128);
+    const id =
+      rawId && ID_REGEX.test(rawId)
+        ? rawId
+        : `sp-${Date.now()}-${cleaned.length}`;
+    if (seenIds.has(id)) continue;
+
+    const title = clampString(item.title, 120);
+    const subCategory = clampString(item.subCategory, 40);
+    if (!title || !subCategory) continue;
+
+    const numAmount = Number(item.amount);
+    if (!Number.isFinite(numAmount) || numAmount <= 0 || numAmount > 100_000_000) {
+      continue;
+    }
+    const amount = Math.round((numAmount + Number.EPSILON) * 100) / 100;
+
+    const majorCategory: MajorCategory = VALID_MAJOR_CATEGORIES.includes(
+      item.majorCategory as MajorCategory
+    )
+      ? (item.majorCategory as MajorCategory)
+      : 'daily';
+
+    const rawMajorId = clampString(item.majorCategoryId, 40);
+    const majorCategoryId =
+      rawMajorId && ID_REGEX.test(rawMajorId) ? rawMajorId : majorCategory;
+
+    const rawSource = clampString(item.purchaseSource, 40);
+    const purchaseSource = rawSource === '无来源' ? '' : rawSource;
+
+    seenIds.add(id);
+    cleaned.push({
+      id,
+      title,
+      majorCategory,
+      majorCategoryId,
+      majorCategoryLabel: clampString(item.majorCategoryLabel, 60),
+      subCategory,
+      amount,
+      purchaseSource,
+      notes: clampString(item.notes, 500),
+    });
+  }
+
+  return cleaned;
+}
+
 export interface SanitizedExpenseInput {
   date: string;
   title: string;
@@ -225,6 +358,8 @@ export interface SanitizedExpenseInput {
   accountLabelSnapshot: string;
   purchaseSource: string;
   notes: string;
+  isMerged: boolean;
+  splitItems: SplitExpenseItem[];
   lockByA: boolean;
   lockByB: boolean;
   lockedAtA: string;
@@ -245,6 +380,8 @@ export function sanitizeExpenseInput(input: {
   accountLabelSnapshot?: unknown;
   purchaseSource?: unknown;
   notes?: unknown;
+  isMerged?: unknown;
+  splitItems?: unknown;
   lockByA?: unknown;
   lockByB?: unknown;
   lockedAtA?: unknown;
@@ -253,7 +390,9 @@ export function sanitizeExpenseInput(input: {
   const title = clampString(input.title, 120);
   if (!title) throw new Error('请填写消费项目名称。');
 
-  const subCategory = clampString(input.subCategory, 40);
+  const isMerged = Boolean(input.isMerged);
+  const rawSub = clampString(input.subCategory, 40);
+  const subCategory = rawSub || (isMerged ? '合单汇总' : '');
   if (!subCategory) throw new Error('请选择消费细分分类。');
 
   const majorCategory = VALID_MAJOR_CATEGORIES.includes(
@@ -282,6 +421,8 @@ export function sanitizeExpenseInput(input: {
   const rawSource = clampString(input.purchaseSource, 40);
   const purchaseSource = rawSource === '无来源' ? '' : rawSource;
 
+  const splitItems = sanitizeSplitItems(input.splitItems);
+
   return {
     date: sanitizeDateStr(input.date),
     title,
@@ -296,6 +437,8 @@ export function sanitizeExpenseInput(input: {
     accountLabelSnapshot: clampString(input.accountLabelSnapshot, 120),
     purchaseSource,
     notes: clampString(input.notes, 500),
+    isMerged,
+    splitItems,
     lockByA: Boolean(input.lockByA),
     lockByB: Boolean(input.lockByB),
     lockedAtA: clampString(input.lockedAtA, 40),

@@ -58,6 +58,18 @@ service cloud.firestore {
         isHouseholdMemberData(getParentHousehold(householdId));
     }
 
+    function isValidStatDimension(dim) {
+      return dim is map &&
+        dim.keys().hasAll(['id', 'label', 'shortLabel', 'role', 'colorToken']) &&
+        dim.keys().hasOnly(['id', 'label', 'shortLabel', 'role', 'colorToken']) &&
+        isValidId(dim.id) &&
+        dim.id.size() <= 40 &&
+        dim.label is string && dim.label.size() >= 1 && dim.label.size() <= 60 &&
+        dim.shortLabel is string && dim.shortLabel.size() >= 1 && dim.shortLabel.size() <= 40 &&
+        dim.role in ['daily', 'fixed', 'durable'] &&
+        dim.colorToken in ['teal', 'indigo', 'amber', 'rose', 'emerald', 'sky', 'violet', 'slate'];
+    }
+
     // Validation Blueprint: Household
     function isValidHousehold(data) {
       return data.keys().hasAll([
@@ -91,6 +103,7 @@ service cloud.firestore {
           'fixedBudget',
           'durableAnnualBudget',
           'monthlyOverrides',
+          'statDimensions',
           'customCategories',
           'purchaseSources',
           'createdAt',
@@ -109,6 +122,12 @@ service cloud.firestore {
         (data.fixedBudget is int || data.fixedBudget is float) && data.fixedBudget >= 0 && data.fixedBudget <= 10000000 &&
         (data.durableAnnualBudget is int || data.durableAnnualBudget is float) && data.durableAnnualBudget >= 0 && data.durableAnnualBudget <= 100000000 &&
         data.monthlyOverrides is map && data.monthlyOverrides.keys().size() <= 120 &&
+        (!('statDimensions' in data) || (
+          data.statDimensions is list &&
+          data.statDimensions.size() >= 1 &&
+          data.statDimensions.size() <= 20 &&
+          isValidStatDimension(data.statDimensions[0])
+        )) &&
         (!('customCategories' in data) || (
           data.customCategories is list &&
           data.customCategories.size() >= 1 &&
@@ -159,6 +178,31 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSplitItem(item) {
+      return item is map &&
+        item.keys().hasAll(['id', 'title', 'majorCategory', 'subCategory', 'amount']) &&
+        item.keys().hasOnly([
+          'id',
+          'title',
+          'majorCategory',
+          'majorCategoryId',
+          'majorCategoryLabel',
+          'subCategory',
+          'amount',
+          'purchaseSource',
+          'notes'
+        ]) &&
+        isValidId(item.id) &&
+        item.title is string && item.title.size() >= 1 && item.title.size() <= 120 &&
+        item.majorCategory in ['daily', 'fixed', 'durable'] &&
+        (!('majorCategoryId' in item) || (item.majorCategoryId is string && item.majorCategoryId.size() <= 40)) &&
+        (!('majorCategoryLabel' in item) || (item.majorCategoryLabel is string && item.majorCategoryLabel.size() <= 60)) &&
+        item.subCategory is string && item.subCategory.size() >= 1 && item.subCategory.size() <= 40 &&
+        (item.amount is int || item.amount is float) && item.amount > 0 && item.amount <= 100000000 &&
+        (!('purchaseSource' in item) || (item.purchaseSource is string && item.purchaseSource.size() <= 40)) &&
+        (!('notes' in item) || (item.notes is string && item.notes.size() <= 500));
+    }
+
     // Validation Blueprint: ExpenseRecord
     function isValidExpense(data) {
       return data.keys().hasAll([
@@ -198,6 +242,8 @@ service cloud.firestore {
           'majorCategoryLabel',
           'purchaseSource',
           'notes',
+          'isMerged',
+          'splitItems',
           'lockByA',
           'lockByB',
           'lockedAtA',
@@ -221,6 +267,12 @@ service cloud.firestore {
         (!('majorCategoryLabel' in data) || (data.majorCategoryLabel is string && data.majorCategoryLabel.size() <= 60)) &&
         (!('purchaseSource' in data) || (data.purchaseSource is string && data.purchaseSource.size() <= 40)) &&
         data.notes is string && data.notes.size() <= 500 &&
+        (!('isMerged' in data) || data.isMerged is bool) &&
+        (!('splitItems' in data) || (
+          data.splitItems is list &&
+          data.splitItems.size() <= 50 &&
+          (data.splitItems.size() == 0 || isValidSplitItem(data.splitItems[0]))
+        )) &&
         data.lockByA is bool &&
         data.lockByB is bool &&
         data.lockedAtA is string && data.lockedAtA.size() <= 40 &&
@@ -315,6 +367,7 @@ service cloud.firestore {
               'fixedBudget',
               'durableAnnualBudget',
               'monthlyOverrides',
+              'statDimensions',
               'customCategories',
               'purchaseSources',
               'updatedAt'
@@ -330,6 +383,7 @@ service cloud.firestore {
               'fixedBudget',
               'durableAnnualBudget',
               'monthlyOverrides',
+              'statDimensions',
               'customCategories',
               'purchaseSources',
               'updatedAt'
@@ -417,6 +471,8 @@ service cloud.firestore {
                 'majorCategoryLabel',
                 'purchaseSource',
                 'notes',
+                'isMerged',
+                'splitItems',
                 'updatedAt'
               ])) ||
             // Action 2: Toggle lock or collaborative dual-unlock

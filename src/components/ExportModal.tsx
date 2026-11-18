@@ -3,6 +3,7 @@ import { Download, FileSpreadsheet, Image as ImageIcon, X } from 'lucide-react';
 import { ledgerApi } from '../api/client';
 import { renderExportChartPng } from '../utils/exportChart';
 import {
+  expandExpensesForStats,
   filterExpensesByGranularity,
   filterIncomesByGranularity,
   formatCurrency,
@@ -125,13 +126,14 @@ export function ExportModal({
   const periodLabel = getPeriodLabel(granularity, activeTarget);
   const weekRange = granularity === 'week' ? getWeekRange(weekTarget) : null;
 
-  const dailySum = matchedExpenses
+  const expandedPreviewExpenses = expandExpensesForStats(matchedExpenses);
+  const dailySum = expandedPreviewExpenses
     .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'daily')
     .reduce((s, e) => s + e.amount, 0);
-  const fixedSum = matchedExpenses
+  const fixedSum = expandedPreviewExpenses
     .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'fixed')
     .reduce((s, e) => s + e.amount, 0);
-  const durableSum = matchedExpenses
+  const durableSum = expandedPreviewExpenses
     .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable')
     .reduce((s, e) => s + e.amount, 0);
 
@@ -154,7 +156,7 @@ export function ExportModal({
       blob,
       `栖居账本_${granularity}_${activeTarget || 'all'}.csv`
     );
-    onToast(`已导出 ${periodLabel} CSV 文件（含分类与锁定图标）`);
+    onToast(`已导出 ${periodLabel} CSV 文件（含分类、合单子明细与锁定图标）`);
   };
 
   const handleExportXlsx = async () => {
@@ -172,7 +174,7 @@ export function ExportModal({
         blob,
         `栖居账本_含图表_${granularity}_${activeTarget || 'all'}.xlsx`
       );
-      onToast(`已导出 ${periodLabel} Excel 表格（含数据图标与可视化图表）`);
+      onToast(`已导出 ${periodLabel} Excel 表格（含合单分单明细与可视化图表）`);
     } catch (err) {
       onToast(
         err instanceof Error ? err.message : '导出 Excel 失败',
@@ -194,37 +196,40 @@ export function ExportModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 dark:bg-black/70 p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="export-modal-title"
     >
-      <div className="bg-white border border-slate-200 rounded-lg shadow-xl w-full max-w-3xl max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
-          <div>
-            <h2 id="export-modal-title" className="text-base font-semibold text-slate-900">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-lg shadow-xl w-full max-w-3xl max-h-[92dvh] overflow-y-auto safe-bottom">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 sticky top-0 bg-white dark:bg-slate-900 z-10">
+          <div className="min-w-0 pr-2">
+            <h2
+              id="export-modal-title"
+              className="text-base font-semibold text-slate-900 dark:text-slate-100"
+            >
               按周期导出账单与可视化图表
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              支持按每日、星期、月份、年度及自定义周期筛选导出；CSV 含分类/锁定图标，Excel (.xlsx) 内嵌完整图表与图标明细。
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              支持按每日、星期、月份、年度及自定义周期筛选导出；合单与子商品明细均按网页结构保留导出。
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="关闭导出弹窗"
-            className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-6 space-y-5">
+        <div className="p-4 sm:p-6 space-y-5">
           {/* Granularity Selector */}
           <div className="flex flex-col gap-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div
-                className="inline-flex flex-wrap p-1 bg-slate-100 rounded-md"
+                className="inline-flex flex-wrap p-1 bg-slate-100 dark:bg-slate-800 rounded-md"
                 role="group"
                 aria-label="选择导出时间维度"
               >
@@ -233,10 +238,10 @@ export function ExportModal({
                     key={opt.id}
                     type="button"
                     onClick={() => setGranularity(opt.id)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                    className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                       granularity === opt.id
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
                     {opt.label}
@@ -251,7 +256,7 @@ export function ExportModal({
                     type="date"
                     value={dayTarget}
                     onChange={(e) => setDayTarget(e.target.value)}
-                    className="px-3 py-1.5 text-xs border border-slate-300 rounded-md font-mono-num"
+                    className="w-full sm:w-auto px-3 py-1.5 text-base sm:text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md font-mono-num"
                   />
                 )}
                 {granularity === 'week' && (
@@ -260,7 +265,7 @@ export function ExportModal({
                     type="week"
                     value={weekTarget}
                     onChange={(e) => setWeekTarget(e.target.value)}
-                    className="px-3 py-1.5 text-xs border border-slate-300 rounded-md font-mono-num"
+                    className="w-full sm:w-auto px-3 py-1.5 text-base sm:text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md font-mono-num"
                   />
                 )}
                 {granularity === 'month' && (
@@ -269,7 +274,7 @@ export function ExportModal({
                     type="month"
                     value={monthTarget}
                     onChange={(e) => setMonthTarget(e.target.value)}
-                    className="px-3 py-1.5 text-xs border border-slate-300 rounded-md font-mono-num"
+                    className="w-full sm:w-auto px-3 py-1.5 text-base sm:text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-md font-mono-num"
                   />
                 )}
                 {granularity === 'year' && (
@@ -277,7 +282,7 @@ export function ExportModal({
                     aria-label="选择导出年份"
                     value={yearTarget}
                     onChange={(e) => setYearTarget(e.target.value)}
-                    className="px-3 py-1.5 text-xs border border-slate-300 rounded-md bg-white font-mono-num"
+                    className="w-full sm:w-auto px-3 py-1.5 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono-num"
                   >
                     {years.map((y) => (
                       <option key={y} value={y}>
@@ -290,33 +295,33 @@ export function ExportModal({
             </div>
 
             {granularity === 'custom' && (
-              <div className="flex flex-wrap items-center gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-md">
-                <span className="text-xs font-medium text-slate-700">
+              <div className="flex flex-wrap items-center gap-3 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-md">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   自定义起止日期：
                 </span>
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                   <span>开始日期</span>
                   <input
                     aria-label="自定义开始日期"
                     type="date"
                     value={customStart}
                     onChange={(e) => setCustomStart(e.target.value)}
-                    className="px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white font-mono-num"
+                    className="px-2.5 py-1 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono-num"
                   />
                 </label>
                 <span className="text-xs text-slate-400">至</span>
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                   <span>结束日期</span>
                   <input
                     aria-label="自定义结束日期"
                     type="date"
                     value={customEnd}
                     onChange={(e) => setCustomEnd(e.target.value)}
-                    className="px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white font-mono-num"
+                    className="px-2.5 py-1 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono-num"
                   />
                 </label>
                 {customStart > customEnd && (
-                  <span className="text-xs text-amber-700">
+                  <span className="text-xs text-amber-700 dark:text-amber-400">
                     （已自动按先后顺序校正区间）
                   </span>
                 )}
@@ -324,9 +329,9 @@ export function ExportModal({
             )}
 
             {weekRange && (
-              <div className="text-xs text-slate-500">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
                 当前选中星期区间：
-                <span className="font-mono-num text-slate-800 ml-1">
+                <span className="font-mono-num text-slate-800 dark:text-slate-200 ml-1">
                   {weekRange.start} 至 {weekRange.end}
                 </span>
               </div>
@@ -335,45 +340,45 @@ export function ExportModal({
 
           {/* Period Stats Preview */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
-              <div className="text-slate-500">匹配记录数</div>
+            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-md">
+              <div className="text-slate-500 dark:text-slate-400">匹配记录数</div>
               <div
                 data-testid="export-matched-count"
-                className="mt-1 text-base font-semibold font-mono-num text-slate-900"
+                className="mt-1 text-sm sm:text-base font-semibold font-mono-num text-slate-900 dark:text-slate-100"
               >
                 {matchedExpenses.length} 笔支出 / {matchedIncomes.length} 笔收入
               </div>
             </div>
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
-              <div className="text-slate-500">🛒 日常消费</div>
-              <div className="mt-1 text-base font-semibold font-mono-num text-teal-700">
+            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-md">
+              <div className="text-slate-500 dark:text-slate-400">🛒 日常消费</div>
+              <div className="mt-1 text-sm sm:text-base font-semibold font-mono-num text-teal-700 dark:text-teal-400">
                 {formatCurrency(dailySum)}
               </div>
             </div>
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
-              <div className="text-slate-500">🏠 固定周期</div>
-              <div className="mt-1 text-base font-semibold font-mono-num text-indigo-700">
+            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-md">
+              <div className="text-slate-500 dark:text-slate-400">🏠 固定周期</div>
+              <div className="mt-1 text-sm sm:text-base font-semibold font-mono-num text-indigo-700 dark:text-indigo-400">
                 {formatCurrency(fixedSum)}
               </div>
             </div>
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-md">
-              <div className="text-slate-500">🛋️ 一次性耐用品</div>
-              <div className="mt-1 text-base font-semibold font-mono-num text-amber-700">
+            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-md">
+              <div className="text-slate-500 dark:text-slate-400">🛋️ 一次性耐用品</div>
+              <div className="mt-1 text-sm sm:text-base font-semibold font-mono-num text-amber-700 dark:text-amber-400">
                 {formatCurrency(durableSum)}
               </div>
             </div>
           </div>
 
           {/* Live Chart Preview */}
-          <div className="border border-slate-200 rounded-md overflow-hidden bg-slate-50">
-            <div className="px-4 py-2 border-b border-slate-200 bg-white flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-700">
+          <div className="border border-slate-200 dark:border-slate-700 rounded-md overflow-hidden bg-slate-50 dark:bg-slate-800">
+            <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-slate-700 dark:text-slate-300 truncate">
                 随表格同步导出的统计图表预览（{periodLabel}）
               </span>
               <button
                 type="button"
                 onClick={handleDownloadChartPng}
-                className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-800 font-medium whitespace-nowrap"
+                className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium whitespace-nowrap shrink-0"
               >
                 <ImageIcon className="w-3.5 h-3.5" />
                 <span>另存为 PNG 图表</span>
@@ -383,24 +388,24 @@ export function ExportModal({
               <img
                 src={chartPng}
                 alt={`${periodLabel} 消费统计图表预览`}
-                className="w-full h-auto block"
+                className="w-full h-auto block bg-white"
               />
             )}
           </div>
 
           {/* Action Buttons */}
-          <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-100">
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2.5 sm:gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+              className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700"
             >
               关闭
             </button>
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               <span>导出 CSV（含分类图标）</span>
@@ -409,7 +414,7 @@ export function ExportModal({
               type="button"
               onClick={handleExportXlsx}
               disabled={exportingXlsx}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 rounded-md hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 whitespace-nowrap"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>

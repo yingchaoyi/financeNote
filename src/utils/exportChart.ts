@@ -1,5 +1,6 @@
 import {
   MAJOR_CATEGORIES,
+  expandExpensesForStats,
   formatCompactCurrency,
   formatCurrency,
   getPeriodLabel,
@@ -19,11 +20,12 @@ interface ChartBarBucket {
 }
 
 function buildChartBuckets(
-  expenses: ExpenseRecord[],
+  rawExpenses: ExpenseRecord[],
   granularity: ExportGranularity,
   target: string,
   settings?: Partial<HouseholdSettings>
 ): ChartBarBucket[] {
+  const expenses = expandExpensesForStats(rawExpenses);
   if (granularity === 'year') {
     const buckets: ChartBarBucket[] = Array.from({ length: 12 }, (_, i) => ({
       label: `${i + 1}月`,
@@ -219,13 +221,14 @@ export function renderExportChartPng(
   ctx.font = '13px "Plus Jakarta Sans", "Noto Sans SC", sans-serif';
   ctx.fillText(`统计范围：${getPeriodLabel(granularity, target)}`, 28, 62);
 
-  const dailyTotal = expenses
+  const statExpenses = expandExpensesForStats(expenses);
+  const dailyTotal = statExpenses
     .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'daily')
     .reduce((s, e) => s + e.amount, 0);
-  const fixedTotal = expenses
+  const fixedTotal = statExpenses
     .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'fixed')
     .reduce((s, e) => s + e.amount, 0);
-  const durableTotal = expenses
+  const durableTotal = statExpenses
     .filter((e) => resolveExpenseMajorCategoryMeta(e, settings).statGroup === 'durable')
     .reduce((s, e) => s + e.amount, 0);
   const routineTotal = dailyTotal + fixedTotal;

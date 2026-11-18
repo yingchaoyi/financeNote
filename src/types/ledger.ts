@@ -28,9 +28,29 @@ export interface PaymentAccount {
  */
 export type MajorCategory = 'daily' | 'fixed' | 'durable';
 
+export type StatDimensionRole = MajorCategory;
+
+export type StatDimensionColorToken =
+  | 'teal'
+  | 'indigo'
+  | 'amber'
+  | 'rose'
+  | 'emerald'
+  | 'sky'
+  | 'violet'
+  | 'slate';
+
+export interface StatDimension {
+  id: string; // 'daily' | 'fixed' | 'durable' | custom dimension ID
+  label: string; // e.g. '日常消费（计入月度生活预算）' or '宠物养育专项（独立核算）'
+  shortLabel: string; // e.g. '归入日常消费' or '归入宠物专项'
+  role: StatDimensionRole; // Controls routine-vs-durable separation & budget bucket
+  colorToken: StatDimensionColorToken;
+}
+
 export interface CustomMajorCategory {
   id: string; // 'daily' | 'fixed' | 'durable' | custom ID
-  statGroup: MajorCategory; // Which statistical bucket this category aggregates into
+  statGroup: string; // StatDimension.id this category aggregates into
   icon: string;
   label: string; // e.g. 日常消费（餐饮/买菜/日用）
   shortLabel: string; // e.g. 日常消费
@@ -42,6 +62,18 @@ export interface LockState {
   lockByB: boolean;
   lockedAtA?: string | null;
   lockedAtB?: string | null;
+}
+
+export interface SplitExpenseItem {
+  id: string;
+  title: string;
+  majorCategory: MajorCategory;
+  majorCategoryId?: string;
+  majorCategoryLabel?: string;
+  subCategory: string;
+  amount: number;
+  purchaseSource?: string;
+  notes?: string;
 }
 
 export interface ExpenseRecord {
@@ -59,6 +91,8 @@ export interface ExpenseRecord {
   accountLabelSnapshot?: string; // 账户快照名称，防止后续删改账户丢失历史说明
   purchaseSource?: string; // 购买平台来源（如：小红书、京东、淘宝、天猫、拼多多、闲鱼；留空为无来源）
   notes?: string;
+  isMerged?: boolean; // 是否为银行卡导入/合并支付的合单记录
+  splitItems?: SplitExpenseItem[]; // 合单展开后的各条分单消费明细
   lockByA: boolean;
   lockByB: boolean;
   lockedAtA?: string | null;
@@ -110,6 +144,7 @@ export interface HouseholdSettings {
   partnerB: PartnerProfile;
   accounts: PaymentAccount[];
   budgets: BudgetConfig;
+  statDimensions?: StatDimension[];
   customCategories?: CustomMajorCategory[];
   purchaseSources?: string[];
 }
