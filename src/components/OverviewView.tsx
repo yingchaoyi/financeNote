@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronRight,
   Layers,
@@ -10,11 +11,11 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
-  MAJOR_CATEGORIES,
   STAT_DIMENSION_COLORS,
   calculatePeriodSummary,
   formatCurrency,
   getChannelMeta,
+  getDimensionDisplayName,
   getLockStatus,
   getMergedSplitSummary,
   getMonthKey,
@@ -54,9 +55,14 @@ export function OverviewView({
   onQuickLock,
 }: OverviewViewProps) {
   const [expandedMergedIds, setExpandedMergedIds] = useState<Record<string, boolean>>({});
+  const [hiddenDimensionIds, setHiddenDimensionIds] = useState<Record<string, boolean>>({});
 
   const toggleMerged = (id: string) => {
     setExpandedMergedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleDimension = (dimId: string) => {
+    setHiddenDimensionIds((prev) => ({ ...prev, [dimId]: !prev[dimId] }));
   };
 
   const summary = calculatePeriodSummary(
@@ -77,10 +83,15 @@ export function OverviewView({
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 6);
 
-  const totalOut = Math.max(1, summary.grandTotalOutflow);
-  const dailyPct = Math.round((summary.dailyTotal / totalOut) * 1000) / 10;
-  const fixedPct = Math.round((summary.fixedTotal / totalOut) * 1000) / 10;
-  const durablePct = Math.round((summary.durableTotal / totalOut) * 1000) / 10;
+  const activeDimensions = summary.dimensionTotals.filter(
+    (d) => !hiddenDimensionIds[d.id]
+  );
+  const activeDimensionTotal = activeDimensions.reduce(
+    (sum, d) => sum + d.amount,
+    0
+  );
+  const hasHiddenDimension =
+    activeDimensions.length < summary.dimensionTotals.length;
 
   const dailyBudgetState =
     summary.dailyBudgetRatio > 1
@@ -238,16 +249,16 @@ export function OverviewView({
 
       {/* Main 2-Column Analytical Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 sm:gap-6 items-stretch">
-        {/* Left 7 Cols: Three-Class Structure & Subcategory Breakdown */}
+        {/* Left 7 Cols: Multi-Dimension Structure & Subcategory Breakdown */}
         <div className="xl:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-6 flex flex-col justify-between space-y-6">
           <div>
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  三大支出结构占比与预算执行
+                  支出结构占比与预算执行（{summary.dimensionTotals.length}类维度）
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  清晰对照日常消耗、固定租住账单与耐用品购置比例（合单按分单明细归类统计）
+                  点击下方「归入XXX」维度卡片可切换是否计入上方占比条（合单按分单明细归类统计）
                 </p>
               </div>
               <button
@@ -262,93 +273,139 @@ export function OverviewView({
 
             {/* Stacked Composition Bar */}
             <div className="mt-5">
-              <div className="h-3 w-full bg-slate-100 dark:bg-slate-800 rounded-md overflow-hidden flex">
-                {dailyPct > 0 && (
-                  <div
-                    style={{ width: `${dailyPct}%` }}
-                    className="bg-teal-600 h-full"
-                    title={`日常消费 ${dailyPct}%`}
-                  />
-                )}
-                {fixedPct > 0 && (
-                  <div
-                    style={{ width: `${fixedPct}%` }}
-                    className="bg-indigo-600 h-full"
-                    title={`固定周期 ${fixedPct}%`}
-                  />
-                )}
-                {durablePct > 0 && (
-                  <div
-                    style={{ width: `${durablePct}%` }}
-                    className="bg-amber-500 h-full"
-                    title={`一次性耐用品 ${durablePct}%`}
-                  />
-                )}
-              </div>
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 text-xs">
-                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-teal-600 inline-block" />
-                    日常消费
-                  </span>
-                  <span className="font-mono-num font-medium text-slate-900 dark:text-slate-100">
-                    {dailyPct}%
-                  </span>
-                </div>
-                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" />
-                    固定周期
-                  </span>
-                  <span className="font-mono-num font-medium text-slate-900 dark:text-slate-100">
-                    {fixedPct}%
-                  </span>
-                </div>
-                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-amber-500 inline-block" />
-                    耐用品
-                  </span>
-                  <span className="font-mono-num font-medium text-slate-900 dark:text-slate-100">
-                    {durablePct}%
-                  </span>
-                </div>
+              <div
+                data-testid="overview-composition-bar"
+                className="h-3 w-full bg-slate-100 dark:bg-slate-800 rounded-md overflow-hidden flex"
+              >
+                {activeDimensions.map((dim) => {
+                  const pct =
+                    activeDimensionTotal > 0
+                      ? Math.round((dim.amount / activeDimensionTotal) * 1000) / 10
+                      : 0;
+                  if (pct <= 0) return null;
+                  const cMeta =
+                    STAT_DIMENSION_COLORS[dim.colorToken] ||
+                    STAT_DIMENSION_COLORS.teal;
+                  const displayName = getDimensionDisplayName(dim.shortLabel);
+                  return (
+                    <div
+                      key={dim.id}
+                      style={{ width: `${pct}%`, backgroundColor: cMeta.hex }}
+                      className="h-full transition-all"
+                      title={`${displayName} ${pct}%`}
+                    />
+                  );
+                })}
               </div>
 
-              {summary.dimensionTotals.some(
-                (d) => !['daily', 'fixed', 'durable'].includes(d.id)
-              ) && (
-                <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">
-                    自定义统计归属维度分布
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {summary.dimensionTotals.map((dim) => {
-                      const cMeta =
-                        STAT_DIMENSION_COLORS[dim.colorToken] ||
-                        STAT_DIMENSION_COLORS.teal;
-                      return (
-                        <div
-                          key={dim.id}
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 text-xs"
-                        >
+              {activeDimensions.length === 0 ? (
+                <div className="mt-3 py-2 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800">
+                  <span>已取消全部维度占比显示，点击下方「归入XXX」卡片即可重新加入百分比条。</span>
+                  <button
+                    type="button"
+                    onClick={() => setHiddenDimensionIds({})}
+                    className="text-blue-600 dark:text-blue-400 font-medium hover:underline shrink-0"
+                  >
+                    恢复全选
+                  </button>
+                </div>
+              ) : (
+                <div
+                  data-testid="overview-composition-legend"
+                  className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3 text-xs"
+                >
+                  {activeDimensions.map((dim) => {
+                    const pct =
+                      activeDimensionTotal > 0
+                        ? Math.round((dim.amount / activeDimensionTotal) * 1000) / 10
+                        : 0;
+                    const cMeta =
+                      STAT_DIMENSION_COLORS[dim.colorToken] ||
+                      STAT_DIMENSION_COLORS.teal;
+                    const displayName = getDimensionDisplayName(dim.shortLabel);
+                    return (
+                      <div
+                        key={dim.id}
+                        className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800 gap-2"
+                      >
+                        <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 min-w-0 truncate">
+                          <span
+                            className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
+                            style={{ backgroundColor: cMeta.hex }}
+                          />
+                          <span className="truncate">{displayName}</span>
+                        </span>
+                        <span className="font-mono-num font-medium text-slate-900 dark:text-slate-100 shrink-0">
+                          {pct}%
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Interactive Dimension Toggle Cards */}
+              <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    统计归属维度分布（点击切换上方百分比显示）
+                  </span>
+                  {hasHiddenDimension && (
+                    <button
+                      type="button"
+                      onClick={() => setHiddenDimensionIds({})}
+                      className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+                    >
+                      显示全部 ({summary.dimensionTotals.length})
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {summary.dimensionTotals.map((dim) => {
+                    const cMeta =
+                      STAT_DIMENSION_COLORS[dim.colorToken] ||
+                      STAT_DIMENSION_COLORS.teal;
+                    const isSelected = !hiddenDimensionIds[dim.id];
+                    return (
+                      <button
+                        key={dim.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => toggleDimension(dim.id)}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border text-xs text-left transition-all ${
+                          isSelected
+                            ? 'border-slate-300 dark:border-slate-600 bg-slate-50/90 dark:bg-slate-800/70 shadow-2xs hover:border-slate-400 dark:hover:border-slate-500'
+                            : 'border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-900/40 opacity-60 hover:opacity-90'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`w-4 h-4 rounded-xs border flex items-center justify-center shrink-0 transition-colors ${
+                              isSelected
+                                ? 'bg-slate-900 dark:bg-slate-100 border-slate-900 dark:border-slate-100 text-white dark:text-slate-900'
+                                : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-transparent'
+                            }`}
+                            aria-hidden="true"
+                          >
+                            <Check className="w-2.5 h-2.5 stroke-[3]" />
+                          </span>
                           <span
                             className={`text-[11px] font-medium px-1.5 py-0.5 rounded border truncate ${cMeta.badgeClass}`}
                           >
                             {dim.shortLabel}
                           </span>
-                          <span className="font-mono-num font-medium text-slate-900 dark:text-slate-100 shrink-0">
-                            {formatCurrency(dim.amount)}{' '}
-                            <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                              ({dim.count}笔)
-                            </span>
+                        </span>
+                        <span className="font-mono-num font-medium text-slate-900 dark:text-slate-100 shrink-0">
+                          {formatCurrency(dim.amount)}{' '}
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                            ({dim.count}笔)
                           </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+              </div>
             </div>
 
             {/* Subcategory Horizontal Bar Ranking */}
@@ -370,16 +427,19 @@ export function OverviewView({
               ) : (
                 <div className="space-y-2.5">
                   {topSubCategories.map((item) => {
-                    const meta = MAJOR_CATEGORIES[item.majorCategory];
+                    const cMeta =
+                      STAT_DIMENSION_COLORS[item.statDimensionColor] ||
+                      STAT_DIMENSION_COLORS.teal;
+                    const dimDisplay = getDimensionDisplayName(item.statDimensionLabel);
                     const widthPct = Math.max(4, (item.amount / maxSubAmount) * 100);
                     return (
-                      <div key={`${item.majorCategory}-${item.subCategory}`} className="space-y-1">
+                      <div key={`${item.statDimensionId}-${item.subCategory}`} className="space-y-1">
                         <div className="flex items-center justify-between text-xs gap-2">
                           <div className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 min-w-0 truncate">
                             <span className="font-medium truncate">{item.subCategory}</span>
                             <span className="text-slate-400 dark:text-slate-600">·</span>
-                            <span className={`${meta.textColor} dark:opacity-90 shrink-0`}>
-                              {meta.shortLabel}
+                            <span className={`${cMeta.textClass} dark:opacity-90 shrink-0`}>
+                              {dimDisplay}
                             </span>
                             <span className="text-slate-400 dark:text-slate-600">·</span>
                             <span className="text-slate-500 dark:text-slate-400 shrink-0">
@@ -395,7 +455,7 @@ export function OverviewView({
                             className="h-full rounded-xs"
                             style={{
                               width: `${widthPct}%`,
-                              backgroundColor: meta.color,
+                              backgroundColor: cMeta.hex,
                             }}
                           />
                         </div>

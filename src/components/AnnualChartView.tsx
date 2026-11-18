@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Lock } from 'lucide-react';
 import {
+  STAT_DIMENSION_COLORS,
   calculateAnnualSummary,
   expandExpensesForStats,
   formatCompactCurrency,
@@ -39,13 +40,48 @@ export function AnnualChartView({
     [expenses, incomes]
   );
   const [selectedYear, setSelectedYear] = useState(years[0] || '2026');
-  const [includeDurables, setIncludeDurables] = useState(true);
+  const [hiddenDimensionIds, setHiddenDimensionIds] = useState<
+    Record<string, boolean>
+  >({});
   const [hoveredMonthIndex, setHoveredMonthIndex] = useState<number | null>(null);
 
   const annual = useMemo(
     () => calculateAnnualSummary(expenses, incomes, selectedYear, settings),
     [expenses, incomes, selectedYear, settings]
   );
+
+  const visibleDimensions = useMemo(
+    () => annual.dimensions.filter((d) => !hiddenDimensionIds[d.id]),
+    [annual.dimensions, hiddenDimensionIds]
+  );
+
+  const allDimensionsVisible =
+    visibleDimensions.length === annual.dimensions.length;
+
+  const onlyRoutineVisible = useMemo(() => {
+    if (annual.dimensions.length === 0) return false;
+    return annual.dimensions.every((d) =>
+      d.role === 'durable' ? Boolean(hiddenDimensionIds[d.id]) : !hiddenDimensionIds[d.id]
+    );
+  }, [annual.dimensions, hiddenDimensionIds]);
+
+  const toggleDimension = (dimId: string) => {
+    setHiddenDimensionIds((prev) => ({ ...prev, [dimId]: !prev[dimId] }));
+  };
+
+  const handleShowAll = () => {
+    setHiddenDimensionIds({});
+  };
+
+  const handleOnlyRoutine = () => {
+    const next: Record<string, boolean> = {};
+    for (const d of annual.dimensions) {
+      if (d.role === 'durable') {
+        next[d.id] = true;
+      }
+    }
+    setHiddenDimensionIds(next);
+  };
 
   const durableAssetList = useMemo(
     () =>
@@ -62,11 +98,16 @@ export function AnnualChartView({
   const chartMax = useMemo(() => {
     const maxBar = Math.max(
       1000,
-      ...annual.months.map((m) => (includeDurables ? m.total : m.routine))
+      ...annual.months.map((m) =>
+        visibleDimensions.reduce(
+          (sum, dim) => sum + (m.byDimension[dim.id] || 0),
+          0
+        )
+      )
     );
     const step = maxBar > 12000 ? 4000 : 2000;
     return Math.ceil((maxBar * 1.1) / step) * step;
-  }, [annual.months, includeDurables]);
+  }, [annual.months, visibleDimensions]);
 
   const svgWidth = 860;
   const svgHeight = 320;
@@ -100,10 +141,10 @@ export function AnnualChartView({
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            {selectedYear} 年度生活成本与耐用品趋势图表
+            {selectedYear} 年度生活成本与多维度趋势图表（{annual.dimensions.length}类）
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            通过将「一次性耐用品」单独叠层或剔除，您可以真实评估每月常规生活开销是否稳定（合单明细已按各自品类拆分计入）。
+            支持自由勾选下方任意统计维度（包括新增大类维度），单独叠层或剔除对比，真实评估每月常规生活开销（合单明细已按各自品类拆分计入）。
           </p>
         </div>
 
@@ -111,25 +152,25 @@ export function AnnualChartView({
           <div className="inline-flex p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
             <button
               type="button"
-              onClick={() => setIncludeDurables(true)}
+              onClick={handleShowAll}
               className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                includeDurables
+                allDimensionsVisible
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              含一次性耐用品对比
+              全部显示 ({annual.dimensions.length}类)
             </button>
             <button
               type="button"
-              onClick={() => setIncludeDurables(false)}
+              onClick={handleOnlyRoutine}
               className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                !includeDurables
+                onlyRoutineVisible && !allDimensionsVisible
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              剔除耐用品（纯日常维持）
+              仅日常维持（剔除剥离项）
             </button>
           </div>
 
@@ -152,7 +193,7 @@ export function AnnualChartView({
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            月均日常维持成本（剔除耐用品）
+            月均日常维持成本（剔除剥离项）
           </div>
           <div
             data-testid="annual-avg-routine"
@@ -181,7 +222,7 @@ export function AnnualChartView({
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            年度耐用品与一次性购置
+            年度独立剥离支出（含耐用品等）
           </div>
           <div
             data-testid="annual-total-durable"
@@ -211,36 +252,62 @@ export function AnnualChartView({
 
       {/* Annual 12-Month Stacked Bar & Baseline Chart */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded-xs bg-indigo-600 inline-block" />
-              固定及周期账单
+        <div className="flex flex-col gap-3 mb-4">
+          {/* Interactive Multi-Category Checkboxes */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-1">
+              勾选图表显示维度：
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded-xs bg-teal-600 inline-block" />
-              日常消费（买菜/餐饮/日用）
-            </span>
-            {includeDurables && (
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-amber-500 inline-block" />
-                一次性耐用品（家电/床垫/家具）
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1.5">
+            {annual.dimensions.map((dim) => {
+              const isVisible = !hiddenDimensionIds[dim.id];
+              return (
+                <label
+                  key={dim.id}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs cursor-pointer select-none transition-colors ${
+                    isVisible
+                      ? 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 font-medium'
+                      : 'border-dashed border-slate-200 dark:border-slate-800 bg-transparent text-slate-400 dark:text-slate-500 opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isVisible}
+                    onChange={() => toggleDimension(dim.id)}
+                    aria-label={`在年度图表中显示${dim.displayName}`}
+                    className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-slate-900 dark:accent-slate-200"
+                  />
+                  <span
+                    className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
+                    style={{ backgroundColor: dim.colorHex }}
+                  />
+                  <span>{dim.displayName}</span>
+                  <span className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
+                    ({formatCompactCurrency(dim.total)})
+                  </span>
+                </label>
+              );
+            })}
+            <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 ml-1">
               <span className="w-4 border-t-2 border-dashed border-slate-700 dark:border-slate-300 inline-block" />
               月均日常维持基线 ({formatCurrency(annual.avgMonthlyRoutine)})
             </span>
           </div>
 
+          {/* Hover / Active Month Inspector */}
           <div className="text-xs font-mono-num text-slate-700 dark:text-slate-300 min-h-[1.25rem]">
             {hoveredMonth ? (
               <span>
-                {hoveredMonth.month}：日常 {formatCurrency(hoveredMonth.daily)} ·
-                固定 {formatCurrency(hoveredMonth.fixed)}
-                {includeDurables
-                  ? ` · 耐用品 ${formatCurrency(hoveredMonth.durable)}`
-                  : ''}
+                {hoveredMonth.month}：
+                {visibleDimensions.length > 0
+                  ? visibleDimensions
+                      .map(
+                        (d) =>
+                          `${d.displayName} ${formatCurrency(
+                            hoveredMonth.byDimension[d.id] || 0
+                          )}`
+                      )
+                      .join(' · ')
+                  : '未勾选支出维度'}
                 {' · '}收入 {formatCurrency(hoveredMonth.income)}
               </span>
             ) : (
@@ -256,7 +323,7 @@ export function AnnualChartView({
             viewBox={`0 0 ${svgWidth} ${svgHeight}`}
             className="w-full min-w-[600px] h-auto select-none"
             role="img"
-            aria-label={`${selectedYear}年度12个月日常消费、固定账单与耐用品对比柱状图`}
+            aria-label={`${selectedYear}年度12个月各统计维度对比柱状图`}
             data-testid="annual-svg-chart"
           >
             {/* Horizontal grid lines */}
@@ -287,23 +354,28 @@ export function AnnualChartView({
               );
             })}
 
-            {/* Stacked bars for 12 months */}
+            {/* Stacked bars for 12 months across checked dimensions */}
             {annual.months.map((m, i) => {
               const cx = padLeft + i * slotW + slotW / 2;
               const x = cx - barW / 2;
               const baseBottom = padTop + plotH;
-
-              const fixedH = (m.fixed / chartMax) * plotH;
-              const dailyH = (m.daily / chartMax) * plotH;
-              const durableH = includeDurables
-                ? (m.durable / chartMax) * plotH
-                : 0;
-
-              const fixedY = baseBottom - fixedH;
-              const dailyY = fixedY - dailyH;
-              const durableY = dailyY - durableH;
-
               const isHovered = hoveredMonthIndex === i;
+
+              let currentBottomY = baseBottom;
+              const segments = visibleDimensions.map((dim, idx) => {
+                const amt = m.byDimension[dim.id] || 0;
+                const segH = (amt / chartMax) * plotH;
+                const segY = currentBottomY - segH;
+                currentBottomY = segY;
+                const isTop = idx === visibleDimensions.length - 1;
+                return {
+                  id: dim.id,
+                  colorHex: dim.colorHex,
+                  segH,
+                  segY,
+                  isTop,
+                };
+              });
 
               return (
                 <g
@@ -325,38 +397,18 @@ export function AnnualChartView({
                     rx="4"
                   />
 
-                  {/* Fixed bills */}
-                  {fixedH > 0 && (
-                    <rect
-                      x={x}
-                      y={fixedY}
-                      width={barW}
-                      height={fixedH}
-                      fill="#4F46E5"
-                    />
-                  )}
-
-                  {/* Daily living */}
-                  {dailyH > 0 && (
-                    <rect
-                      x={x}
-                      y={dailyY}
-                      width={barW}
-                      height={dailyH}
-                      fill="#0D9488"
-                    />
-                  )}
-
-                  {/* One-time durables */}
-                  {durableH > 0 && (
-                    <rect
-                      x={x}
-                      y={durableY}
-                      width={barW}
-                      height={durableH}
-                      fill="#F59E0B"
-                      rx="2"
-                    />
+                  {segments.map((seg) =>
+                    seg.segH > 0 ? (
+                      <rect
+                        key={seg.id}
+                        x={x}
+                        y={seg.segY}
+                        width={barW}
+                        height={seg.segH}
+                        fill={seg.colorHex}
+                        rx={seg.isTop ? '2' : undefined}
+                      />
+                    ) : null
                   )}
 
                   {/* Month X-axis label */}
@@ -401,19 +453,21 @@ export function AnnualChartView({
                 <span className="font-mono-num">总支出 {formatCurrency(m.total)}</span>
               </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono-num text-[11px]">
-                <div className="text-teal-700 dark:text-teal-400">
-                  日常 {formatCurrency(m.daily)}
-                </div>
-                <div className="text-indigo-700 dark:text-indigo-400">
-                  固定 {formatCurrency(m.fixed)}
-                </div>
+                {annual.dimensions.map((dim) => {
+                  const val = m.byDimension[dim.id] || 0;
+                  const cMeta =
+                    STAT_DIMENSION_COLORS[dim.colorToken] ||
+                    STAT_DIMENSION_COLORS.teal;
+                  return (
+                    <div key={dim.id} className={cMeta.textClass}>
+                      {dim.displayName} {val > 0 ? formatCurrency(val) : '—'}
+                    </div>
+                  );
+                })}
                 <div className="text-slate-800 dark:text-slate-200 font-medium">
                   日常维持 {formatCurrency(m.routine)}
                 </div>
-                <div className="text-amber-700 dark:text-amber-400">
-                  耐用品 {m.durable > 0 ? formatCurrency(m.durable) : '—'}
-                </div>
-                <div className="col-span-2 text-emerald-700 dark:text-emerald-400">
+                <div className="text-emerald-700 dark:text-emerald-400">
                   收入 {formatCurrency(m.income)}
                 </div>
               </div>
@@ -427,36 +481,43 @@ export function AnnualChartView({
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                 <th className="py-2 px-3">月份</th>
-                <th className="py-2 px-3 text-right">日常消费</th>
-                <th className="py-2 px-3 text-right">固定周期</th>
-                <th className="py-2 px-3 text-right">日常维持合计</th>
-                <th className="py-2 px-3 text-right">一次性耐用品</th>
-                <th className="py-2 px-3 text-right">总支出</th>
-                <th className="py-2 px-3 text-right">收入</th>
+                {annual.dimensions.map((dim) => (
+                  <th key={dim.id} className="py-2 px-3 text-right whitespace-nowrap">
+                    {dim.displayName}
+                  </th>
+                ))}
+                <th className="py-2 px-3 text-right whitespace-nowrap">日常维持合计</th>
+                <th className="py-2 px-3 text-right whitespace-nowrap">总支出</th>
+                <th className="py-2 px-3 text-right whitespace-nowrap">收入</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono-num">
               {activeMonths.map((m) => (
                 <tr key={m.month} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td className="py-2.5 px-3 font-sans font-medium text-slate-900 dark:text-slate-100">
+                  <td className="py-2.5 px-3 font-sans font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                     {m.month}
                   </td>
-                  <td className="py-2.5 px-3 text-right text-teal-700 dark:text-teal-400">
-                    {formatCurrency(m.daily)}
-                  </td>
-                  <td className="py-2.5 px-3 text-right text-indigo-700 dark:text-indigo-400">
-                    {formatCurrency(m.fixed)}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-semibold text-slate-900 dark:text-slate-100">
+                  {annual.dimensions.map((dim) => {
+                    const val = m.byDimension[dim.id] || 0;
+                    const cMeta =
+                      STAT_DIMENSION_COLORS[dim.colorToken] ||
+                      STAT_DIMENSION_COLORS.teal;
+                    return (
+                      <td
+                        key={dim.id}
+                        className={`py-2.5 px-3 text-right whitespace-nowrap ${cMeta.textClass}`}
+                      >
+                        {val > 0 ? formatCurrency(val) : '—'}
+                      </td>
+                    );
+                  })}
+                  <td className="py-2.5 px-3 text-right font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                     {formatCurrency(m.routine)}
                   </td>
-                  <td className="py-2.5 px-3 text-right text-amber-700 dark:text-amber-400">
-                    {m.durable > 0 ? formatCurrency(m.durable) : '—'}
-                  </td>
-                  <td className="py-2.5 px-3 text-right text-slate-700 dark:text-slate-300">
+                  <td className="py-2.5 px-3 text-right text-slate-700 dark:text-slate-300 whitespace-nowrap">
                     {formatCurrency(m.total)}
                   </td>
-                  <td className="py-2.5 px-3 text-right text-emerald-700 dark:text-emerald-400">
+                  <td className="py-2.5 px-3 text-right text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                     {formatCurrency(m.income)}
                   </td>
                 </tr>
@@ -466,15 +527,15 @@ export function AnnualChartView({
         </div>
       </div>
 
-      {/* Durable Asset Register */}
+      {/* Durable / Isolated Asset Register */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
         <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              {selectedYear} 年一次性耐用品与大件资产台账
+              {selectedYear} 年独立剥离与耐用品大件台账
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              独立归档床垫、家电、家具等长期耐用购置（含合单内拆出的耐用品），不干扰月度日常消费统计
+              独立归档床垫、家电及自定义独立剥离维度的支出（含合单内拆出的明细），不干扰月度日常消费统计
             </p>
           </div>
           <span className="text-xs font-mono-num font-semibold text-amber-700 dark:text-amber-400 shrink-0">
@@ -501,7 +562,7 @@ export function AnnualChartView({
                     <div className="font-medium text-sm text-slate-900 dark:text-slate-100">
                       {item.title}
                     </div>
-                    <div className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
+                    <div className={`text-xs mt-0.5 ${majorMeta.textColor}`}>
                       {majorMeta.shortLabel} · {item.subCategory} · 来源：{sourceLabel}
                     </div>
                     <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
@@ -527,7 +588,7 @@ export function AnnualChartView({
           })}
           {durableAssetList.length === 0 && (
             <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
-              该年份暂无耐用品购置记录
+              该年份暂无独立剥离/耐用品购置记录
             </div>
           )}
         </div>
@@ -537,9 +598,9 @@ export function AnnualChartView({
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-xs font-medium text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 px-4">购置日期</th>
-                <th className="py-2.5 px-4">耐用品名称</th>
-                <th className="py-2.5 px-4">细分分类</th>
+                <th className="py-2.5 px-4">消费日期</th>
+                <th className="py-2.5 px-4">项目名称</th>
+                <th className="py-2.5 px-4">分类与来源</th>
                 <th className="py-2.5 px-4">付款信息（付款人 / 渠道账户）</th>
                 <th className="py-2.5 px-4">锁定状态</th>
                 <th className="py-2.5 px-4 text-right">金额</th>
@@ -572,7 +633,7 @@ export function AnnualChartView({
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-xs text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                    <td className={`py-3 px-4 text-xs whitespace-nowrap ${majorMeta.textColor}`}>
                       <div>
                         {majorMeta.shortLabel} · {item.subCategory}
                       </div>
@@ -610,7 +671,7 @@ export function AnnualChartView({
                     colSpan={6}
                     className="py-8 text-center text-sm text-slate-500 dark:text-slate-400"
                   >
-                    该年份暂无耐用品购置记录
+                    该年份暂无独立剥离/耐用品购置记录
                   </td>
                 </tr>
               )}

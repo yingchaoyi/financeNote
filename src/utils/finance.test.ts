@@ -700,6 +700,116 @@ test('custom statistical attribution dimensions resolve roles, colors, and aggre
   assert.equal(petDimSummary.amount, 650);
   assert.equal(petDimSummary.count, 1);
   assert.equal(petDimSummary.shortLabel, '归入宠物专项');
+  assert.equal(period.subCategoryTotals[0].statDimensionId, 'dim_pet');
+  assert.equal(period.subCategoryTotals[0].statDimensionLabel, '归入宠物专项');
+  assert.equal(period.subCategoryTotals[0].statDimensionColor, 'rose');
+});
+
+test('annual summary includes custom dimensions (4 classes) and populates monthly byDimension breakdown', () => {
+  const settings: HouseholdSettings = {
+    householdName: '测试账本',
+    moveInDate: '2026-11-01',
+    partnerA: { id: 'A', name: '比卡超' },
+    partnerB: { id: 'B', name: '波加曼' },
+    accounts: sampleAccounts,
+    budgets: baseBudgets,
+    statDimensions: [
+      {
+        id: 'daily',
+        label: '归入日常消费（计入月度生活预算）',
+        shortLabel: '归入日常消费',
+        role: 'daily',
+        colorToken: 'teal',
+      },
+      {
+        id: 'fixed',
+        label: '归入固定及周期支出（计入固定预算）',
+        shortLabel: '归入固定周期',
+        role: 'fixed',
+        colorToken: 'indigo',
+      },
+      {
+        id: 'durable',
+        label: '归入一次性耐用品（独立剥离统计）',
+        shortLabel: '归入一次性耐用品',
+        role: 'durable',
+        colorToken: 'amber',
+      },
+      {
+        id: 'dim_travel',
+        label: '归入旅行游玩（独立剥离统计）',
+        shortLabel: '归入旅行游玩',
+        role: 'durable',
+        colorToken: 'rose',
+      },
+    ],
+    customCategories: [
+      {
+        id: 'daily',
+        statGroup: 'daily',
+        icon: '🛒',
+        label: '日常消费',
+        shortLabel: '日常消费',
+        subCategories: ['买菜生鲜'],
+      },
+      {
+        id: 'fixed',
+        statGroup: 'fixed',
+        icon: '🏠',
+        label: '固定周期',
+        shortLabel: '固定周期',
+        subCategories: ['房租'],
+      },
+      {
+        id: 'durable',
+        statGroup: 'durable',
+        icon: '🛋️',
+        label: '耐用品',
+        shortLabel: '耐用品',
+        subCategories: ['大家电'],
+      },
+      {
+        id: 'cat_travel',
+        statGroup: 'dim_travel',
+        icon: '✈️',
+        label: '旅行消费',
+        shortLabel: '旅行消费',
+        subCategories: ['酒店', '飞机'],
+      },
+    ],
+  };
+
+  const expenses: ExpenseRecord[] = [
+    makeExpense({ id: 't1', date: '2026-11-02', majorCategory: 'daily', majorCategoryId: 'daily', subCategory: '买菜生鲜', amount: 500 }),
+    makeExpense({ id: 't2', date: '2026-11-05', majorCategory: 'fixed', majorCategoryId: 'fixed', subCategory: '房租', amount: 4000 }),
+    makeExpense({ id: 't3', date: '2026-11-09', majorCategory: 'durable', majorCategoryId: 'durable', subCategory: '大家电', amount: 1200 }),
+    makeExpense({
+      id: 't4',
+      date: '2026-11-12',
+      majorCategory: 'durable',
+      majorCategoryId: 'cat_travel',
+      majorCategoryLabel: '旅行消费',
+      subCategory: '酒店',
+      amount: 1789.73,
+    }),
+  ];
+
+  const annual = calculateAnnualSummary(expenses, [], '2026', settings);
+  assert.equal(annual.dimensions.length, 4);
+  const travelSeries = annual.dimensions.find((d) => d.id === 'dim_travel');
+  assert.ok(travelSeries);
+  assert.equal(travelSeries.displayName, '旅行游玩');
+  assert.equal(travelSeries.colorToken, 'rose');
+  assert.equal(travelSeries.total, 1789.73);
+
+  const nov = annual.months[10];
+  assert.equal(nov.month, '2026-11');
+  assert.equal(nov.byDimension['daily'], 500);
+  assert.equal(nov.byDimension['fixed'], 4000);
+  assert.equal(nov.byDimension['durable'], 1200);
+  assert.equal(nov.byDimension['dim_travel'], 1789.73);
+  assert.equal(nov.routine, 4500);
+  assert.equal(annual.avgMonthlyRoutine, 4500);
 });
 
 

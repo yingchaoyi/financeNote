@@ -230,6 +230,10 @@ export function getEffectiveStatDimensions(
   return DEFAULT_STAT_DIMENSIONS.map((d) => ({ ...d }));
 }
 
+export function getDimensionDisplayName(shortLabel: string): string {
+  return shortLabel.replace(/^归入/, '').trim() || shortLabel;
+}
+
 export function resolveStatDimensionMeta(
   statGroupId: string | undefined,
   settings?: Partial<HouseholdSettings>
@@ -709,6 +713,9 @@ export interface PeriodSummary {
   routineBudgetRatio: number;
   subCategoryTotals: Array<{
     majorCategory: MajorCategory;
+    statDimensionId: string;
+    statDimensionLabel: string;
+    statDimensionColor: StatDimensionColorToken;
     subCategory: string;
     amount: number;
     count: number;
@@ -769,7 +776,15 @@ export function calculatePeriodSummary(
 
   const subMap = new Map<
     string,
-    { majorCategory: MajorCategory; subCategory: string; amount: number; count: number }
+    {
+      majorCategory: MajorCategory;
+      statDimensionId: string;
+      statDimensionLabel: string;
+      statDimensionColor: StatDimensionColorToken;
+      subCategory: string;
+      amount: number;
+      count: number;
+    }
   >();
   const configuredDimensions = getEffectiveStatDimensions(settings);
   const dimMap = new Map<
@@ -825,7 +840,7 @@ export function calculatePeriodSummary(
       });
     }
 
-    const key = `${statGroup}::${exp.subCategory}`;
+    const key = `${resolvedMeta.statDimensionId}::${exp.subCategory}`;
     const existing = subMap.get(key);
     if (existing) {
       existing.amount = roundCents(existing.amount + amount);
@@ -833,6 +848,9 @@ export function calculatePeriodSummary(
     } else {
       subMap.set(key, {
         majorCategory: statGroup,
+        statDimensionId: resolvedMeta.statDimensionId,
+        statDimensionLabel: resolvedMeta.statDimensionLabel,
+        statDimensionColor: resolvedMeta.statDimensionColor,
         subCategory: exp.subCategory,
         amount: roundCents(amount),
         count: 1,
@@ -903,6 +921,17 @@ export function calculatePeriodSummary(
   };
 }
 
+export interface AnnualDimensionSeries {
+  id: string;
+  label: string;
+  shortLabel: string;
+  displayName: string;
+  role: StatDimensionRole;
+  colorToken: StatDimensionColorToken;
+  colorHex: string;
+  total: number;
+}
+
 export interface AnnualMonthPoint {
   month: string; // 'YYYY-MM'
   monthLabel: string; // '1月'..'12月'
@@ -910,6 +939,7 @@ export interface AnnualMonthPoint {
   fixed: number;
   routine: number; // daily + fixed
   durable: number;
+  byDimension: Record<string, number>;
   total: number;
   income: number;
   hasActivity: boolean;
@@ -918,6 +948,7 @@ export interface AnnualMonthPoint {
 export interface AnnualSummary {
   year: string;
   months: AnnualMonthPoint[];
+  dimensions: AnnualDimensionSeries[];
   activeMonthCount: number;
   totalDaily: number;
   totalFixed: number;
@@ -938,8 +969,29 @@ export function calculateAnnualSummary(
   year: string,
   settings?: Partial<HouseholdSettings>
 ): AnnualSummary {
+  const configuredDimensions = getEffectiveStatDimensions(settings);
+  const dimSeriesMap = new Map<string, AnnualDimensionSeries>();
+  for (const dim of configuredDimensions) {
+    const colorMeta =
+      STAT_DIMENSION_COLORS[dim.colorToken] || STAT_DIMENSION_COLORS.teal;
+    dimSeriesMap.set(dim.id, {
+      id: dim.id,
+      label: dim.label,
+      shortLabel: dim.shortLabel,
+      displayName: getDimensionDisplayName(dim.shortLabel),
+      role: dim.role,
+      colorToken: dim.colorToken,
+      colorHex: colorMeta.hex,
+      total: 0,
+    });
+  }
+
   const months: AnnualMonthPoint[] = Array.from({ length: 12 }, (_, idx) => {
     const mm = String(idx + 1).padStart(2, '0');
+    const byDimension: Record<string, number> = {};
+    for (const dim of configuredDimensions) {
+      byDimension[dim.id] = 0;
+    }
     return {
       month: `${year}-${mm}`,
       monthLabel: `${idx + 1}月`,
@@ -947,6 +999,7 @@ export function calculateAnnualSummary(
       fixed: 0,
       routine: 0,
       durable: 0,
+      byDimension,
       total: 0,
       income: 0,
       hasActivity: false,
@@ -960,10 +1013,34 @@ export function calculateAnnualSummary(
     if (monthIndex < 0 || monthIndex > 11) continue;
     const bucket = months[monthIndex];
     const amt = Number(exp.amount) || 0;
-    const statGroup = resolveExpenseMajorCategoryMeta(exp, settings).statGroup;
+    const resolvedMeta = resolveExpenseMajorCategoryMeta(exp, settings);
+    const statGroup = resolvedMeta.statGroup;
     if (statGroup === 'daily') bucket.daily += amt;
     else if (statGroup === 'fixed') bucket.fixed += amt;
     else if (statGroup === 'durable') bucket.durable += amt;
+
+    bucket.byDimension[resolvedMeta.statDimensionId] =
+      (bucket.byDimension[resolvedMeta.statDimensionId] || 0) + amt;
+
+    const existingSeries = dimSeriesMap.get(resolvedMeta.statDimensionId);
+    if (existingSeries) {
+      existingSeries.total = roundCents(existingSeries.total + amt);
+    } else {
+      const colorMeta =
+        STAT_DIMENSION_COLORS[resolvedMeta.statDimensionColor] ||
+        STAT_DIMENSION_COLORS.teal;
+      dimSeriesMap.set(resolvedMeta.statDimensionId, {
+        id: resolvedMeta.statDimensionId,
+        label: resolvedMeta.statDimensionLabel,
+        shortLabel: resolvedMeta.statDimensionLabel,
+        displayName: getDimensionDisplayName(resolvedMeta.statDimensionLabel),
+        role: statGroup,
+        colorToken: resolvedMeta.statDimensionColor,
+        colorHex: colorMeta.hex,
+        total: roundCents(amt),
+      });
+    }
+
     bucket.hasActivity = true;
   }
 
@@ -986,6 +1063,9 @@ export function calculateAnnualSummary(
     m.daily = roundCents(m.daily);
     m.fixed = roundCents(m.fixed);
     m.durable = roundCents(m.durable);
+    for (const dimId of Object.keys(m.byDimension)) {
+      m.byDimension[dimId] = roundCents(m.byDimension[dimId]);
+    }
     m.routine = roundCents(m.daily + m.fixed);
     m.total = roundCents(m.routine + m.durable);
     m.income = roundCents(m.income);
@@ -1027,6 +1107,7 @@ export function calculateAnnualSummary(
   return {
     year,
     months,
+    dimensions: Array.from(dimSeriesMap.values()),
     activeMonthCount: activeMonths.length,
     totalDaily,
     totalFixed,
