@@ -10,6 +10,7 @@ import {
   getEffectiveCategories,
   getEffectivePurchaseSources,
   getMergedSplitSummary,
+  parsePeriodFilter,
   resolveExpensePayer,
   resolveStatDimensionMeta,
 } from '../utils/finance';
@@ -80,8 +81,14 @@ interface EntryModalProps {
 
 function getTodayOrMonthDefault(defaultMonth?: string): string {
   const today = new Date().toISOString().slice(0, 10);
-  if (defaultMonth && defaultMonth !== 'ALL' && !today.startsWith(defaultMonth)) {
-    return `${defaultMonth}-15`;
+  if (!defaultMonth || defaultMonth === 'ALL') return today;
+  const parsed = parsePeriodFilter(defaultMonth);
+  if (parsed.kind === 'day') return parsed.date;
+  if (parsed.kind === 'range') {
+    return today >= parsed.start && today <= parsed.end ? today : parsed.end;
+  }
+  if (parsed.kind === 'month' && !today.startsWith(parsed.month)) {
+    return `${parsed.month}-15`;
   }
   return today;
 }

@@ -18,9 +18,9 @@ import {
   getDimensionDisplayName,
   getLockStatus,
   getMergedSplitSummary,
-  getMonthKey,
   getPayerLabel,
   getPurchaseSourceLabel,
+  matchesPeriodFilter,
   resolveExpenseAccountLabel,
   resolveExpenseMajorCategoryMeta,
   resolveExpensePayer,
@@ -74,10 +74,9 @@ export function OverviewView({
     settings
   );
 
-  const monthExpenses =
-    selectedMonth === 'ALL'
-      ? expenses
-      : expenses.filter((e) => getMonthKey(e.date) === selectedMonth);
+  const monthExpenses = expenses.filter((e) =>
+    matchesPeriodFilter(e.date, selectedMonth)
+  );
 
   const sortedRecent = [...monthExpenses]
     .sort((a, b) => b.date.localeCompare(a.date))

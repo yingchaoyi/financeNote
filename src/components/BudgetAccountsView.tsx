@@ -5,8 +5,8 @@ import {
   calculatePeriodSummary,
   expandExpensesForStats,
   formatCurrency,
-  getMonthKey,
   getPayerLabel,
+  matchesPeriodFilter,
   resolveExpenseMajorCategoryMeta,
 } from '../utils/finance';
 import type {
@@ -68,10 +68,9 @@ export function BudgetAccountsView({
     settings
   );
 
-  const monthExpenses =
-    selectedMonth === 'ALL'
-      ? expenses
-      : expenses.filter((e) => getMonthKey(e.date) === selectedMonth);
+  const monthExpenses = expenses.filter((e) =>
+    matchesPeriodFilter(e.date, selectedMonth)
+  );
 
   const expandedMonthExpenses = expandExpensesForStats(monthExpenses);
   const expandedAllExpenses = expandExpensesForStats(expenses);

@@ -50,9 +50,15 @@ import { EntryModal, type EntryMode } from './components/EntryModal';
 import { ExportModal } from './components/ExportModal';
 import { LedgerView } from './components/LedgerView';
 import { OverviewView } from './components/OverviewView';
+import { PeriodPicker } from './components/PeriodPicker';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar, type NavTab } from './components/Sidebar';
-import { getAvailableMonths, isDualLocked } from './utils/finance';
+import {
+  getAvailableMonths,
+  isCustomPeriodKey,
+  isDualLocked,
+  matchesPeriodFilter,
+} from './utils/finance';
 import type {
   ExpenseRecord,
   HouseholdSettings,
@@ -325,6 +331,7 @@ export default function App() {
     if (
       availableMonths.length > 0 &&
       selectedMonth !== 'ALL' &&
+      !isCustomPeriodKey(selectedMonth) &&
       !availableMonths.includes(selectedMonth)
     ) {
       setSelectedMonth(availableMonths[0]);
@@ -446,7 +453,7 @@ export default function App() {
         }
       );
       const createdMonth = created.date.slice(0, 7);
-      if (selectedMonth !== 'ALL' && selectedMonth !== createdMonth) {
+      if (!matchesPeriodFilter(created.date, selectedMonth)) {
         setSelectedMonth(createdMonth);
       }
       showToast('已成功记入云端消费账本');
@@ -1058,19 +1065,11 @@ export default function App() {
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {activeTab !== 'annual' && activeTab !== 'settings' && (
-              <select
-                aria-label="选择统计月份"
+              <PeriodPicker
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                className="max-w-[106px] sm:max-w-none px-2 sm:px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-mono-num"
-              >
-                {availableMonths.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-                <option value="ALL">起租至今全部</option>
-              </select>
+                availableMonths={availableMonths}
+                onChange={setSelectedMonth}
+              />
             )}
 
             <button

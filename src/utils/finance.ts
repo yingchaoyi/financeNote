@@ -753,18 +753,16 @@ export function calculatePeriodSummary(
   expenses: ExpenseRecord[],
   incomes: IncomeRecord[],
   budgets: BudgetConfig,
-  monthKey: string, // 'YYYY-MM' or 'ALL'
+  monthKey: string, // 'YYYY-MM', 'ALL', 'DAY:YYYY-MM-DD', or 'RANGE:YYYY-MM-DD~YYYY-MM-DD'
   accounts: PaymentAccount[] = [],
   settings?: Partial<HouseholdSettings>
 ): PeriodSummary {
-  const filteredExpenses =
-    monthKey === 'ALL'
-      ? expenses
-      : expenses.filter((e) => getMonthKey(e.date) === monthKey);
-  const filteredIncomes =
-    monthKey === 'ALL'
-      ? incomes
-      : incomes.filter((i) => getMonthKey(i.date) === monthKey);
+  const filteredExpenses = expenses.filter((e) =>
+    matchesPeriodFilter(e.date, monthKey)
+  );
+  const filteredIncomes = incomes.filter((i) =>
+    matchesPeriodFilter(i.date, monthKey)
+  );
 
   const statExpenses = expandExpensesForStats(filteredExpenses);
 
@@ -873,8 +871,9 @@ export function calculatePeriodSummary(
   const routineNetSavings = roundCents(incomeTotal - routineLivingTotal);
   const totalNetSavings = roundCents(incomeTotal - grandTotalOutflow);
 
+  const parsedPeriod = parsePeriodFilter(monthKey);
   const monthCount =
-    monthKey === 'ALL'
+    parsedPeriod.kind === 'all' || parsedPeriod.kind === 'range'
       ? Math.max(
           1,
           new Set([
@@ -884,10 +883,15 @@ export function calculatePeriodSummary(
         )
       : 1;
 
-  const baseBudgets = getMonthBudgets(
-    budgets,
-    monthKey === 'ALL' ? '' : monthKey
-  );
+  const budgetMonthTarget =
+    parsedPeriod.kind === 'month'
+      ? parsedPeriod.month
+      : parsedPeriod.kind === 'day'
+        ? parsedPeriod.date.slice(0, 7)
+        : parsedPeriod.kind === 'range'
+          ? parsedPeriod.start.slice(0, 7)
+          : '';
+  const baseBudgets = getMonthBudgets(budgets, budgetMonthTarget);
   const dailyBudget = roundCents(baseBudgets.dailyBudget * monthCount);
   const fixedBudget = roundCents(baseBudgets.fixedBudget * monthCount);
   const routineBudget = roundCents(dailyBudget + fixedBudget);
@@ -1235,6 +1239,95 @@ export function parseCustomDateRange(
   return rawStart <= rawEnd
     ? { start: rawStart, end: rawEnd }
     : { start: rawEnd, end: rawStart };
+}
+
+export type ParsedPeriodFilter =
+  | { kind: 'all' }
+  | { kind: 'month'; month: string }
+  | { kind: 'day'; date: string }
+  | { kind: 'range'; start: string; end: string };
+
+export function isCustomPeriodKey(periodKey: string): boolean {
+  return periodKey.startsWith('DAY:') || periodKey.startsWith('RANGE:');
+}
+
+export function parsePeriodFilter(periodKey: string): ParsedPeriodFilter {
+  if (!periodKey || periodKey === 'ALL') {
+    return { kind: 'all' };
+  }
+  if (periodKey.startsWith('DAY:')) {
+    const raw = periodKey.slice(4).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      return { kind: 'day', date: raw };
+    }
+    return { kind: 'all' };
+  }
+  if (periodKey.startsWith('RANGE:')) {
+    const range = parseCustomDateRange(periodKey.slice(6).trim());
+    if (range) {
+      return { kind: 'range', start: range.start, end: range.end };
+    }
+    return { kind: 'all' };
+  }
+  return { kind: 'month', month: periodKey };
+}
+
+export function matchesPeriodFilter(dateStr: string, periodKey: string): boolean {
+  const parsed = parsePeriodFilter(periodKey);
+  if (parsed.kind === 'all') return true;
+  if (parsed.kind === 'day') return dateStr === parsed.date;
+  if (parsed.kind === 'range') {
+    return dateStr >= parsed.start && dateStr <= parsed.end;
+  }
+  return getMonthKey(dateStr) === parsed.month;
+}
+
+export function getPeriodFilterShortLabel(
+  periodKey: string,
+  compact = false
+): string {
+  const parsed = parsePeriodFilter(periodKey);
+  if (parsed.kind === 'all') return compact ? '全部' : '起租至今全部';
+  if (parsed.kind === 'month') return parsed.month;
+  if (parsed.kind === 'day') {
+    return compact ? `${parsed.date.slice(5)}` : `${parsed.date} 单日`;
+  }
+  if (parsed.start === parsed.end) {
+    return compact ? `${parsed.start.slice(5)}` : `${parsed.start} 单日`;
+  }
+  const sameYear = parsed.start.slice(0, 4) === parsed.end.slice(0, 4);
+  if (compact) {
+    return `${parsed.start.slice(5)}~${parsed.end.slice(5)}`;
+  }
+  return sameYear
+    ? `${parsed.start} ~ ${parsed.end.slice(5)}`
+    : `${parsed.start} ~ ${parsed.end}`;
+}
+
+export function getPeriodDefaultMonth(periodKey: string): string {
+  const parsed = parsePeriodFilter(periodKey);
+  if (parsed.kind === 'day') return parsed.date.slice(0, 7);
+  if (parsed.kind === 'range') return parsed.start.slice(0, 7);
+  if (parsed.kind === 'month') return parsed.month;
+  return 'ALL';
+}
+
+export function calculateSelectedTotal(
+  items: ReadonlyArray<{ id: string; amount: number }>,
+  selectedMap: Record<string, boolean>
+): { count: number; total: number } {
+  let count = 0;
+  let total = 0;
+  for (const item of items) {
+    if (selectedMap[item.id]) {
+      count += 1;
+      total += Number(item.amount) || 0;
+    }
+  }
+  return {
+    count,
+    total: roundCents(total),
+  };
 }
 
 export function filterExpensesByGranularity(

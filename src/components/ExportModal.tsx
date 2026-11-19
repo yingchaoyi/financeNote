@@ -12,6 +12,7 @@ import {
   getIsoWeekKey,
   getPeriodLabel,
   getWeekRange,
+  parsePeriodFilter,
   resolveExpenseMajorCategoryMeta,
   type ExportGranularity,
 } from '../utils/finance';
@@ -50,8 +51,15 @@ export function ExportModal({
   onToast,
 }: ExportModalProps) {
   const today = new Date().toISOString().slice(0, 10);
+  const initialParsed = parsePeriodFilter(defaultMonth);
   const currentMonth =
-    defaultMonth && defaultMonth !== 'ALL' ? defaultMonth : today.slice(0, 7);
+    initialParsed.kind === 'month'
+      ? initialParsed.month
+      : initialParsed.kind === 'day'
+        ? initialParsed.date.slice(0, 7)
+        : initialParsed.kind === 'range'
+          ? initialParsed.start.slice(0, 7)
+          : today.slice(0, 7);
   const currentYear = currentMonth.slice(0, 4);
   const currentWeek = getIsoWeekKey(today);
 
@@ -71,11 +79,28 @@ export function ExportModal({
 
   useEffect(() => {
     if (!open) return;
-    if (defaultMonth && defaultMonth !== 'ALL') {
-      setMonthTarget(defaultMonth);
-      setYearTarget(defaultMonth.slice(0, 4));
-      setCustomStart(`${defaultMonth}-01`);
-      const [y, m] = defaultMonth.split('-').map(Number);
+    const parsed = parsePeriodFilter(defaultMonth);
+    if (parsed.kind === 'day') {
+      setGranularity('day');
+      setDayTarget(parsed.date);
+      setMonthTarget(parsed.date.slice(0, 7));
+      setYearTarget(parsed.date.slice(0, 4));
+      setCustomStart(parsed.date);
+      setCustomEnd(parsed.date);
+    } else if (parsed.kind === 'range') {
+      setGranularity('custom');
+      setCustomStart(parsed.start);
+      setCustomEnd(parsed.end);
+      setMonthTarget(parsed.start.slice(0, 7));
+      setYearTarget(parsed.start.slice(0, 4));
+    } else if (parsed.kind === 'all') {
+      setGranularity('all');
+    } else if (parsed.kind === 'month') {
+      setGranularity('month');
+      setMonthTarget(parsed.month);
+      setYearTarget(parsed.month.slice(0, 4));
+      setCustomStart(`${parsed.month}-01`);
+      const [y, m] = parsed.month.split('-').map(Number);
       if (y && m) {
         const lastDay = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
         setCustomEnd(lastDay);

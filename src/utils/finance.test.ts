@@ -6,6 +6,7 @@ import {
   calculateAnnualSummary,
   calculatePaymentSummary,
   calculatePeriodSummary,
+  calculateSelectedTotal,
   canDeleteRecord,
   canUnilateralUnlock,
   expandExpensesForStats,
@@ -19,10 +20,15 @@ import {
   getIsoWeekKey,
   getLockStatus,
   getMergedSplitSummary,
+  getPeriodDefaultMonth,
+  getPeriodFilterShortLabel,
   getPeriodLabel,
   getPurchaseSourceLabel,
   getWeekRange,
+  isCustomPeriodKey,
+  matchesPeriodFilter,
   parseCustomDateRange,
+  parsePeriodFilter,
   resolveExpenseMajorCategoryMeta,
   resolveExpensePayer,
   resolveStatDimensionMeta,
@@ -811,6 +817,95 @@ test('annual summary includes custom dimensions (4 classes) and populates monthl
   assert.equal(nov.routine, 4500);
   assert.equal(annual.avgMonthlyRoutine, 4500);
 });
+
+test('supports single-day and custom date-range period filters in matchesPeriodFilter and calculatePeriodSummary', () => {
+  assert.equal(isCustomPeriodKey('2026-11'), false);
+  assert.equal(isCustomPeriodKey('ALL'), false);
+  assert.equal(isCustomPeriodKey('DAY:2026-11-18'), true);
+  assert.equal(isCustomPeriodKey('RANGE:2026-11-05~2026-11-18'), true);
+
+  assert.deepEqual(parsePeriodFilter('DAY:2026-11-18'), {
+    kind: 'day',
+    date: '2026-11-18',
+  });
+  // Reversed range normalizes start <= end
+  assert.deepEqual(parsePeriodFilter('RANGE:2026-11-18~2026-11-05'), {
+    kind: 'range',
+    start: '2026-11-05',
+    end: '2026-11-18',
+  });
+
+  assert.equal(matchesPeriodFilter('2026-11-18', 'DAY:2026-11-18'), true);
+  assert.equal(matchesPeriodFilter('2026-11-17', 'DAY:2026-11-18'), false);
+  assert.equal(matchesPeriodFilter('2026-11-10', 'RANGE:2026-11-05~2026-11-18'), true);
+  assert.equal(matchesPeriodFilter('2026-11-04', 'RANGE:2026-11-05~2026-11-18'), false);
+  assert.equal(matchesPeriodFilter('2026-11-19', 'RANGE:2026-11-05~2026-11-18'), false);
+
+  assert.equal(getPeriodFilterShortLabel('DAY:2026-11-18', false), '2026-11-18 单日');
+  assert.equal(getPeriodFilterShortLabel('DAY:2026-11-18', true), '11-18');
+  assert.equal(
+    getPeriodFilterShortLabel('RANGE:2026-11-05~2026-11-18', false),
+    '2026-11-05 ~ 11-18'
+  );
+  assert.equal(
+    getPeriodFilterShortLabel('RANGE:2026-11-05~2026-11-18', true),
+    '11-05~11-18'
+  );
+  assert.equal(
+    getPeriodFilterShortLabel('RANGE:2025-12-28~2026-01-03', false),
+    '2025-12-28 ~ 2026-01-03'
+  );
+  assert.equal(getPeriodDefaultMonth('DAY:2026-11-18'), '2026-11');
+  assert.equal(getPeriodDefaultMonth('RANGE:2026-10-25~2026-11-05'), '2026-10');
+
+  const expenses: ExpenseRecord[] = [
+    makeExpense({ id: 'p1', date: '2026-11-01', amount: 100 }),
+    makeExpense({ id: 'p2', date: '2026-11-10', amount: 45.6 }),
+    makeExpense({ id: 'p3', date: '2026-11-17', amount: 77.51 }),
+    makeExpense({ id: 'p4', date: '2026-11-18', amount: 22.75 }),
+  ];
+
+  const singleDaySummary = calculatePeriodSummary(
+    expenses,
+    [],
+    baseBudgets,
+    'DAY:2026-11-17',
+    sampleAccounts
+  );
+  assert.equal(singleDaySummary.itemCount, 1);
+  assert.equal(singleDaySummary.dailyTotal, 77.51);
+
+  const rangeSummary = calculatePeriodSummary(
+    expenses,
+    [],
+    baseBudgets,
+    'RANGE:2026-11-10~2026-11-18',
+    sampleAccounts
+  );
+  assert.equal(rangeSummary.itemCount, 3);
+  assert.equal(rangeSummary.dailyTotal, 145.86);
+});
+
+test('calculateSelectedTotal sums only checked items in current filtered list with cent precision', () => {
+  const filtered = [
+    { id: 'e1', amount: 45.6 },
+    { id: 'e2', amount: 12.0 },
+    { id: 'e3', amount: 77.51 },
+  ];
+
+  const result = calculateSelectedTotal(filtered, {
+    e1: true,
+    e3: true,
+    e_hidden_by_filter: true,
+  });
+  assert.equal(result.count, 2);
+  assert.equal(result.total, 123.11);
+
+  const empty = calculateSelectedTotal(filtered, {});
+  assert.equal(empty.count, 0);
+  assert.equal(empty.total, 0);
+});
+
 
 
 
