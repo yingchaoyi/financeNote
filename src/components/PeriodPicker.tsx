@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Calendar, Check, ChevronDown, X } from 'lucide-react';
+import {
+  Calendar,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  X,
+} from 'lucide-react';
 import {
   getPeriodFilterShortLabel,
   parsePeriodFilter,
+  shiftIsoDate,
 } from '../utils/finance';
 
 interface PeriodPickerProps {
@@ -19,13 +27,6 @@ function getTodayIso(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
-}
-
-function shiftDays(isoDate: string, deltaDays: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
-  dt.setUTCDate(dt.getUTCDate() + deltaDays);
-  return dt.toISOString().slice(0, 10);
 }
 
 export function PeriodPicker({
@@ -53,7 +54,7 @@ export function PeriodPicker({
       ? parsed.start
       : parsed.kind === 'month'
         ? `${parsed.month}-01`
-        : shiftDays(today, -6)
+        : shiftIsoDate(today, -6)
   );
   const [rangeEnd, setRangeEnd] = useState<string>(() =>
     parsed.kind === 'range' ? parsed.end : today
@@ -105,10 +106,18 @@ export function PeriodPicker({
     };
   }, [open]);
 
-  const applySingleDay = (dateStr: string) => {
+  const applySingleDay = (dateStr: string, closePopover = true) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
     onChange(`DAY:${dateStr}`);
-    setOpen(false);
+    if (closePopover) setOpen(false);
+  };
+
+  const stepSingleDay = (baseDate: string, deltaDays: number, closePopover = false) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(baseDate)) return;
+    const shifted = shiftIsoDate(baseDate, deltaDays);
+    setSingleDate(shifted);
+    onChange(`DAY:${shifted}`);
+    if (closePopover) setOpen(false);
   };
 
   const applyRange = (start: string, end: string) => {
@@ -123,31 +132,88 @@ export function PeriodPicker({
   const fullLabel = getPeriodFilterShortLabel(value, false);
   const compactLabel = getPeriodFilterShortLabel(value, true);
   const isCustomActive = parsed.kind === 'day' || parsed.kind === 'range';
+  const activeDayDate = parsed.kind === 'day' ? parsed.date : null;
+  const prevSingleDate = singleDate ? shiftIsoDate(singleDate, -1) : '';
+  const nextSingleDate = singleDate ? shiftIsoDate(singleDate, 1) : '';
 
   return (
     <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-label="选择查看时间范围"
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        data-testid="period-picker-trigger"
-        className={`inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-medium border rounded-md transition-colors font-mono-num whitespace-nowrap ${
-          isCustomActive
-            ? 'border-blue-500/70 dark:border-blue-400/70 bg-blue-50/80 dark:bg-blue-950/50 text-blue-700 dark:text-blue-200'
-            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-900'
-        }`}
-      >
-        <Calendar className="w-3.5 h-3.5 shrink-0 opacity-75" />
-        <span className="sm:hidden max-w-[92px] truncate">{compactLabel}</span>
-        <span className="hidden sm:inline">{fullLabel}</span>
-        <ChevronDown
-          className={`w-3.5 h-3.5 shrink-0 opacity-70 transition-transform ${
-            open ? 'rotate-180' : ''
+      {activeDayDate ? (
+        <div
+          data-testid="period-day-stepper"
+          className="inline-flex items-center rounded-md border border-blue-500/70 dark:border-blue-400/70 bg-blue-50/80 dark:bg-blue-950/50 text-blue-700 dark:text-blue-200 overflow-hidden"
+        >
+          <button
+            type="button"
+            onClick={() => stepSingleDay(activeDayDate, -1)}
+            aria-label={`上一天 (${shiftIsoDate(activeDayDate, -1)})`}
+            title={`上一天 (${shiftIsoDate(activeDayDate, -1)})`}
+            data-testid="period-prev-day-btn"
+            className="px-1.5 sm:px-2 py-1.5 hover:bg-blue-100/80 dark:hover:bg-blue-900/60 transition-colors shrink-0"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+          <span
+            aria-hidden="true"
+            className="w-px h-4 bg-blue-300/70 dark:bg-blue-700/80"
+          />
+          <button
+            type="button"
+            onClick={() => setOpen((prev) => !prev)}
+            aria-label="选择查看时间范围"
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            data-testid="period-picker-trigger"
+            className="inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 text-xs font-medium font-mono-num whitespace-nowrap hover:bg-blue-100/60 dark:hover:bg-blue-900/40 transition-colors"
+          >
+            <Calendar className="hidden sm:inline w-3.5 h-3.5 shrink-0 opacity-75" />
+            <span className="sm:hidden">{compactLabel}</span>
+            <span className="hidden sm:inline">{fullLabel}</span>
+            <ChevronDown
+              className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 opacity-70 transition-transform ${
+                open ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+          <span
+            aria-hidden="true"
+            className="w-px h-4 bg-blue-300/70 dark:bg-blue-700/80"
+          />
+          <button
+            type="button"
+            onClick={() => stepSingleDay(activeDayDate, 1)}
+            aria-label={`下一天 (${shiftIsoDate(activeDayDate, 1)})`}
+            title={`下一天 (${shiftIsoDate(activeDayDate, 1)})`}
+            data-testid="period-next-day-btn"
+            className="px-1.5 sm:px-2 py-1.5 hover:bg-blue-100/80 dark:hover:bg-blue-900/60 transition-colors shrink-0"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          aria-label="选择查看时间范围"
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          data-testid="period-picker-trigger"
+          className={`inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-medium border rounded-md transition-colors font-mono-num whitespace-nowrap ${
+            isCustomActive
+              ? 'border-blue-500/70 dark:border-blue-400/70 bg-blue-50/80 dark:bg-blue-950/50 text-blue-700 dark:text-blue-200'
+              : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-900'
           }`}
-        />
-      </button>
+        >
+          <Calendar className="w-3.5 h-3.5 shrink-0 opacity-75" />
+          <span className="sm:hidden max-w-[92px] truncate">{compactLabel}</span>
+          <span className="hidden sm:inline">{fullLabel}</span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 shrink-0 opacity-70 transition-transform ${
+              open ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+      )}
 
       {open && (
         <>
@@ -161,7 +227,7 @@ export function PeriodPicker({
             role="dialog"
             aria-label="自定义时间范围筛选"
             data-testid="period-picker-popover"
-            className="fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-80 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden"
+            className="fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-80 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl max-h-[calc(100dvh-5rem)] overflow-y-auto"
           >
             {/* Header + Tabs */}
             <div className="p-3 border-b border-slate-100 dark:border-slate-800 space-y-2.5">
@@ -278,6 +344,34 @@ export function PeriodPicker({
                   />
                 </div>
 
+                {/* Previous / Next Day relative to selected singleDate */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!singleDate}
+                    onClick={() => stepSingleDay(singleDate, -1, false)}
+                    data-testid="period-prev-day-in-picker"
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-2 sm:py-1.5 text-xs font-medium rounded-md border border-blue-200 dark:border-blue-800/80 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-200 hover:bg-blue-100/80 dark:hover:bg-blue-900/50 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      上一天{prevSingleDate ? ` (${prevSingleDate.slice(5)})` : ''}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!singleDate}
+                    onClick={() => stepSingleDay(singleDate, 1, false)}
+                    data-testid="period-next-day-in-picker"
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-2 sm:py-1.5 text-xs font-medium rounded-md border border-blue-200 dark:border-blue-800/80 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-200 hover:bg-blue-100/80 dark:hover:bg-blue-900/50 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    <span>
+                      下一天{nextSingleDate ? ` (${nextSingleDate.slice(5)})` : ''}
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                </div>
+
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -292,13 +386,13 @@ export function PeriodPicker({
                   <button
                     type="button"
                     onClick={() => {
-                      const yest = shiftDays(today, -1);
+                      const yest = shiftIsoDate(today, -1);
                       setSingleDate(yest);
                       applySingleDay(yest);
                     }}
                     className="px-2.5 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    昨天 ({shiftDays(today, -1).slice(5)})
+                    昨天 ({shiftIsoDate(today, -1).slice(5)})
                   </button>
                 </div>
 
@@ -306,7 +400,7 @@ export function PeriodPicker({
                   type="button"
                   onClick={() => applySingleDay(singleDate)}
                   disabled={!singleDate}
-                  className="w-full py-2 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 rounded-md hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40"
+                  className="w-full py-2.5 sm:py-2 text-sm sm:text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 rounded-md hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40"
                 >
                   查看该日明细
                 </button>
@@ -353,7 +447,7 @@ export function PeriodPicker({
                   <button
                     type="button"
                     onClick={() => {
-                      const s = shiftDays(today, -6);
+                      const s = shiftIsoDate(today, -6);
                       setRangeStart(s);
                       setRangeEnd(today);
                       applyRange(s, today);
@@ -365,7 +459,7 @@ export function PeriodPicker({
                   <button
                     type="button"
                     onClick={() => {
-                      const s = shiftDays(today, -29);
+                      const s = shiftIsoDate(today, -29);
                       setRangeStart(s);
                       setRangeEnd(today);
                       applyRange(s, today);

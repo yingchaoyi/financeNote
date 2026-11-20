@@ -3,6 +3,8 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Layers,
   Lock,
   Pencil,
@@ -17,6 +19,8 @@ import {
   PAYMENT_CHANNELS,
   calculateSelectedTotal,
   canDeleteRecord,
+  filterLedgerExpenses,
+  filterLedgerIncomes,
   formatAccountDisplay,
   formatCurrency,
   getChannelMeta,
@@ -26,7 +30,9 @@ import {
   getMergedSplitSummary,
   getPayerLabel,
   getPurchaseSourceLabel,
-  matchesPeriodFilter,
+  matchesMultiSource,
+  matchesSplitItemFilters,
+  parseSearchTerms,
   resolveExpenseAccountLabel,
   resolveExpenseMajorCategoryMeta,
   resolveExpensePayer,
@@ -35,6 +41,14 @@ import {
   ConfirmDeleteModal,
   type DeleteConfirmTarget,
 } from './ConfirmDeleteModal';
+import {
+  MergeExpensesModal,
+  type BatchMergeSubmitPayload,
+} from './MergeExpensesModal';
+import {
+  MultiSelectFilter,
+  type MultiSelectOption,
+} from './MultiSelectFilter';
 import type {
   ExpenseRecord,
   HouseholdSettings,
@@ -70,6 +84,10 @@ interface LedgerViewProps {
   onOpenDualUnlockIncome: (income: IncomeRecord) => void;
   onBulkLockMonth: (ids: string[]) => void;
   onConvertToMerged: (expense: ExpenseRecord) => void;
+  onBatchMergeExpenses: (
+    sourceExpenses: ExpenseRecord[],
+    payload: BatchMergeSubmitPayload
+  ) => Promise<ExpenseRecord | void>;
   onAddSplitItem: (parentExpense: ExpenseRecord) => void;
   onEditSplitItem: (parentExpense: ExpenseRecord, item: SplitExpenseItem) => void;
   onDeleteSplitItem: (parentExpense: ExpenseRecord, itemId: string) => void;
@@ -92,22 +110,24 @@ export function LedgerView({
   onOpenDualUnlockIncome,
   onBulkLockMonth,
   onConvertToMerged,
+  onBatchMergeExpenses,
   onAddSplitItem,
   onEditSplitItem,
   onDeleteSplitItem,
 }: LedgerViewProps) {
   const [ledgerTab, setLedgerTab] = useState<'expenses' | 'incomes'>('expenses');
   const [searchQuery, setSearchQuery] = useState('');
-  const [majorFilter, setMajorFilter] = useState<string>('ALL');
-  const [subFilter, setSubFilter] = useState<string>('ALL');
-  const [sourceFilter, setSourceFilter] = useState<string>('ALL');
-  const [lockFilter, setLockFilter] = useState<LockStatus | 'ALL'>('ALL');
-  const [payerFilter, setPayerFilter] = useState<PayerType | 'ALL'>('ALL');
-  const [channelFilter, setChannelFilter] = useState<PaymentChannel | 'ALL'>('ALL');
-  const [accountFilter, setAccountFilter] = useState<string>('ALL');
+  const [majorFilter, setMajorFilter] = useState<string[]>([]);
+  const [subFilter, setSubFilter] = useState<string[]>([]);
+  const [sourceFilter, setSourceFilter] = useState<string[]>([]);
+  const [lockFilter, setLockFilter] = useState<LockStatus[]>([]);
+  const [payerFilter, setPayerFilter] = useState<PayerType[]>([]);
+  const [channelFilter, setChannelFilter] = useState<PaymentChannel[]>([]);
+  const [accountFilter, setAccountFilter] = useState<string[]>([]);
   const [expandedMergedIds, setExpandedMergedIds] = useState<Record<string, boolean>>({});
   const [selectedExpenseIds, setSelectedExpenseIds] = useState<Record<string, boolean>>({});
   const [selectedIncomeIds, setSelectedIncomeIds] = useState<Record<string, boolean>>({});
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<{
     target: DeleteConfirmTarget;
     execute: () => Promise<void> | void;
@@ -122,167 +142,152 @@ export function LedgerView({
     [settings]
   );
 
-  const subCategoryOptions = useMemo(() => {
-    if (majorFilter === 'ALL') {
-      const seen = new Set<string>();
-      const list: string[] = [];
-      for (const cat of effectiveCategories) {
-        for (const s of cat.subCategories) {
-          if (!seen.has(s)) {
-            seen.add(s);
-            list.push(s);
-          }
+  const majorOptions = useMemo<MultiSelectOption[]>(
+    () =>
+      effectiveCategories.map((cat) => ({
+        value: cat.id,
+        label: `${cat.icon} ${cat.shortLabel}`,
+      })),
+    [effectiveCategories]
+  );
+
+  const subCategoryOptions = useMemo<MultiSelectOption[]>(() => {
+    const targetCats =
+      majorFilter.length === 0
+        ? effectiveCategories
+        : effectiveCategories.filter((cat) => majorFilter.includes(cat.id));
+    const seen = new Set<string>();
+    const list: MultiSelectOption[] = [];
+    for (const cat of targetCats) {
+      for (const s of cat.subCategories) {
+        if (!seen.has(s)) {
+          seen.add(s);
+          list.push({
+            value: s,
+            label: s,
+            hint: targetCats.length > 1 ? cat.shortLabel : undefined,
+          });
         }
       }
-      return list;
     }
-    return (
-      effectiveCategories.find((c) => c.id === majorFilter)?.subCategories || []
-    );
+    return list;
   }, [effectiveCategories, majorFilter]);
 
-  const hasDetailFilter =
-    majorFilter !== 'ALL' ||
-    subFilter !== 'ALL' ||
-    sourceFilter !== 'ALL' ||
-    searchQuery.trim() !== '';
+  const sourceOptions = useMemo<MultiSelectOption[]>(
+    () => [
+      { value: 'NONE', label: '无来源' },
+      ...effectiveSources.map((src) => ({ value: src, label: src })),
+    ],
+    [effectiveSources]
+  );
 
-  const splitItemMatchesFilter = (item: SplitExpenseItem): boolean => {
-    if (majorFilter !== 'ALL') {
-      const itemMajorId = item.majorCategoryId || item.majorCategory;
-      if (itemMajorId !== majorFilter && item.majorCategory !== majorFilter) {
-        return false;
+  const payerOptions = useMemo<MultiSelectOption[]>(
+    () => [
+      { value: 'A', label: settings.partnerA.name },
+      { value: 'B', label: settings.partnerB.name },
+      { value: 'shared', label: '共同账户' },
+    ],
+    [settings.partnerA.name, settings.partnerB.name]
+  );
+
+  const channelOptions = useMemo<MultiSelectOption[]>(
+    () =>
+      PAYMENT_CHANNELS.map((ch) => ({
+        value: ch.id,
+        label: `${ch.icon} ${ch.label}`,
+      })),
+    []
+  );
+
+  const accountOptions = useMemo<MultiSelectOption[]>(
+    () =>
+      settings.accounts.map((acc) => ({
+        value: acc.id,
+        label: formatAccountDisplay(acc, settings),
+      })),
+    [settings]
+  );
+
+  const lockOptions = useMemo<MultiSelectOption[]>(
+    () => [
+      { value: 'unlocked', label: '未锁定（可自由删改）' },
+      { value: 'locked_A', label: `${settings.partnerA.name} 单方锁定` },
+      { value: 'locked_B', label: `${settings.partnerB.name} 单方锁定` },
+      { value: 'dual_locked', label: '双方已锁定（禁删）' },
+    ],
+    [settings.partnerA.name, settings.partnerB.name]
+  );
+
+  const handleMajorFilterChange = (nextMajorIds: string[]) => {
+    setMajorFilter(nextMajorIds);
+    if (nextMajorIds.length > 0 && subFilter.length > 0) {
+      const allowedSubs = new Set<string>();
+      for (const cat of effectiveCategories) {
+        if (nextMajorIds.includes(cat.id)) {
+          for (const s of cat.subCategories) allowedSubs.add(s);
+        }
+      }
+      const pruned = subFilter.filter((s) => allowedSubs.has(s));
+      if (pruned.length !== subFilter.length) {
+        setSubFilter(pruned);
       }
     }
-    if (subFilter !== 'ALL' && item.subCategory !== subFilter) {
-      return false;
-    }
-    if (sourceFilter === 'NONE') {
-      if (item.purchaseSource && item.purchaseSource.trim() !== '') return false;
-    } else if (sourceFilter !== 'ALL') {
-      if ((item.purchaseSource || '') !== sourceFilter) return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      const hit =
-        item.title.toLowerCase().includes(q) ||
-        item.subCategory.toLowerCase().includes(q) ||
-        (item.purchaseSource && item.purchaseSource.toLowerCase().includes(q)) ||
-        (item.notes && item.notes.toLowerCase().includes(q));
-      if (!hit) return false;
-    }
-    return true;
   };
 
-  const filteredExpenses = useMemo(() => {
-    return expenses
-      .filter((e) => {
-        if (!matchesPeriodFilter(e.date, selectedMonth)) {
-          return false;
-        }
-        if (
-          payerFilter !== 'ALL' &&
-          resolveExpensePayer(e, settings.accounts) !== payerFilter
-        ) {
-          return false;
-        }
-        if (channelFilter !== 'ALL' && (e.paymentChannel || 'other') !== channelFilter) {
-          return false;
-        }
-        if (accountFilter !== 'ALL' && e.accountId !== accountFilter) {
-          return false;
-        }
-        if (lockFilter !== 'ALL' && getLockStatus(e) !== lockFilter) {
-          return false;
-        }
+  const searchTerms = useMemo(
+    () => parseSearchTerms(searchQuery),
+    [searchQuery]
+  );
 
-        if (e.isMerged) {
-          const splitItems = Array.isArray(e.splitItems) ? e.splitItems : [];
-          const anyChildMatches = splitItems.some(splitItemMatchesFilter);
+  const hasDetailFilter =
+    majorFilter.length > 0 ||
+    subFilter.length > 0 ||
+    sourceFilter.length > 0 ||
+    searchTerms.length > 0;
 
-          if (majorFilter !== 'ALL' || subFilter !== 'ALL') {
-            return anyChildMatches;
-          }
-          if (sourceFilter !== 'ALL') {
-            const parentSourceHit =
-              sourceFilter === 'NONE'
-                ? !e.purchaseSource || e.purchaseSource.trim() === ''
-                : (e.purchaseSource || '') === sourceFilter;
-            if (!parentSourceHit && !anyChildMatches) return false;
-          }
-          if (searchQuery.trim()) {
-            const q = searchQuery.trim().toLowerCase();
-            const parentHit =
-              e.title.toLowerCase().includes(q) ||
-              (e.purchaseSource && e.purchaseSource.toLowerCase().includes(q)) ||
-              (e.notes && e.notes.toLowerCase().includes(q));
-            if (!parentHit && !anyChildMatches) return false;
-          }
-          return true;
-        }
+  const filterCriteria = useMemo(
+    () => ({
+      selectedMonth,
+      searchTerms,
+      majorIds: majorFilter,
+      subCategories: subFilter,
+      sources: sourceFilter,
+      payers: payerFilter,
+      channels: channelFilter,
+      accountIds: accountFilter,
+      lockStatuses: lockFilter,
+    }),
+    [
+      selectedMonth,
+      searchTerms,
+      majorFilter,
+      subFilter,
+      sourceFilter,
+      payerFilter,
+      channelFilter,
+      accountFilter,
+      lockFilter,
+    ]
+  );
 
-        if (majorFilter !== 'ALL') {
-          const expMajorId = e.majorCategoryId || e.majorCategory;
-          if (expMajorId !== majorFilter && e.majorCategory !== majorFilter) {
-            return false;
-          }
-        }
-        if (subFilter !== 'ALL' && e.subCategory !== subFilter) {
-          return false;
-        }
-        if (sourceFilter === 'NONE') {
-          if (e.purchaseSource && e.purchaseSource.trim() !== '') return false;
-        } else if (sourceFilter !== 'ALL') {
-          if ((e.purchaseSource || '') !== sourceFilter) return false;
-        }
-        if (searchQuery.trim()) {
-          const q = searchQuery.trim().toLowerCase();
-          const hit =
-            e.title.toLowerCase().includes(q) ||
-            e.subCategory.toLowerCase().includes(q) ||
-            (e.purchaseSource && e.purchaseSource.toLowerCase().includes(q)) ||
-            (e.notes && e.notes.toLowerCase().includes(q));
-          if (!hit) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [
-    expenses,
-    selectedMonth,
-    majorFilter,
-    subFilter,
-    sourceFilter,
-    payerFilter,
-    channelFilter,
-    accountFilter,
-    lockFilter,
-    searchQuery,
-    settings.accounts,
-  ]);
+  const splitItemMatchesFilter = (item: SplitExpenseItem, parent?: ExpenseRecord): boolean => {
+    const parentSourceHit = parent
+      ? matchesMultiSource(parent.purchaseSource, sourceFilter)
+      : false;
+    return matchesSplitItemFilters(item, filterCriteria, settings, {
+      ignoreSourceCheck: sourceFilter.length > 0 && parentSourceHit,
+    });
+  };
 
-  const filteredIncomes = useMemo(() => {
-    return incomes
-      .filter((inc) => {
-        if (!matchesPeriodFilter(inc.date, selectedMonth)) {
-          return false;
-        }
-        if (lockFilter !== 'ALL' && getLockStatus(inc) !== lockFilter) {
-          return false;
-        }
-        if (searchQuery.trim()) {
-          const q = searchQuery.trim().toLowerCase();
-          if (
-            !inc.title.toLowerCase().includes(q) &&
-            !inc.category.toLowerCase().includes(q)
-          ) {
-            return false;
-          }
-        }
-        return true;
-      })
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [incomes, selectedMonth, lockFilter, searchQuery]);
+  const filteredExpenses = useMemo(
+    () => filterLedgerExpenses(expenses, filterCriteria, settings),
+    [expenses, filterCriteria, settings]
+  );
+
+  const filteredIncomes = useMemo(
+    () => filterLedgerIncomes(incomes, filterCriteria, settings),
+    [incomes, filterCriteria, settings]
+  );
 
   const unlockableByActorIds = useMemo(() => {
     return filteredExpenses
@@ -443,22 +448,182 @@ export function LedgerView({
   const actorName =
     activePartner === 'A' ? settings.partnerA.name : settings.partnerB.name;
 
-  const toggleMergedExpanded = (id: string) => {
-    setExpandedMergedIds((prev) => ({
-      ...prev,
-      [id]: !prev[id],
-    }));
-  };
-
   const isRowExpanded = (exp: ExpenseRecord): boolean => {
     if (!exp.isMerged) return false;
     if (expandedMergedIds[exp.id] !== undefined) {
       return expandedMergedIds[exp.id];
     }
     if (hasDetailFilter && Array.isArray(exp.splitItems)) {
-      return exp.splitItems.some(splitItemMatchesFilter);
+      return exp.splitItems.some((item) => splitItemMatchesFilter(item, exp));
     }
     return false;
+  };
+
+  const toggleMergedExpanded = (id: string) => {
+    const targetExp = expenses.find((e) => e.id === id);
+    const currentlyExpanded = targetExp
+      ? isRowExpanded(targetExp)
+      : Boolean(expandedMergedIds[id]);
+    setExpandedMergedIds((prev) => ({
+      ...prev,
+      [id]: !currentlyExpanded,
+    }));
+  };
+
+  const selectedVisibleExpenses = useMemo(
+    () => filteredExpenses.filter((e) => selectedExpenseIds[e.id]),
+    [filteredExpenses, selectedExpenseIds]
+  );
+
+  const filteredMergedExpenses = useMemo(
+    () => filteredExpenses.filter((e) => e.isMerged),
+    [filteredExpenses]
+  );
+  const selectedMergedExpenses = useMemo(
+    () => filteredMergedExpenses.filter((e) => selectedExpenseIds[e.id]),
+    [filteredMergedExpenses, selectedExpenseIds]
+  );
+  const batchMergedTargets =
+    selectedMergedExpenses.length > 0
+      ? selectedMergedExpenses
+      : filteredMergedExpenses;
+  const isTargetingSelectedMerged = selectedMergedExpenses.length > 0;
+  const batchExpandedCount = batchMergedTargets.filter((e) =>
+    isRowExpanded(e)
+  ).length;
+  const batchCollapsedCount = batchMergedTargets.length - batchExpandedCount;
+
+  const handleBatchMergedExpanded = (expand: boolean) => {
+    setExpandedMergedIds((prev) => {
+      const next = { ...prev };
+      for (const exp of batchMergedTargets) {
+        next[exp.id] = expand;
+      }
+      return next;
+    });
+  };
+
+  const removeSearchTerm = (termToRemove: string) => {
+    const remaining = searchTerms.filter((t) => t !== termToRemove);
+    setSearchQuery(remaining.join('; '));
+  };
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{
+      key: string;
+      group: string;
+      label: string;
+      onRemove: () => void;
+    }> = [];
+
+    if (searchTerms.length > 1) {
+      for (const term of searchTerms) {
+        chips.push({
+          key: `kw:${term}`,
+          group: '关键词',
+          label: term,
+          onRemove: () => removeSearchTerm(term),
+        });
+      }
+    }
+
+    if (ledgerTab === 'expenses') {
+      for (const id of majorFilter) {
+        const opt = majorOptions.find((o) => o.value === id);
+        chips.push({
+          key: `major:${id}`,
+          group: '大类',
+          label: opt?.label || id,
+          onRemove: () =>
+            handleMajorFilterChange(majorFilter.filter((v) => v !== id)),
+        });
+      }
+      for (const sub of subFilter) {
+        chips.push({
+          key: `sub:${sub}`,
+          group: '细分',
+          label: sub,
+          onRemove: () => setSubFilter(subFilter.filter((v) => v !== sub)),
+        });
+      }
+      for (const src of sourceFilter) {
+        chips.push({
+          key: `src:${src}`,
+          group: '来源',
+          label: src === 'NONE' ? '无来源' : src,
+          onRemove: () =>
+            setSourceFilter(sourceFilter.filter((v) => v !== src)),
+        });
+      }
+      for (const payer of payerFilter) {
+        const opt = payerOptions.find((o) => o.value === payer);
+        chips.push({
+          key: `payer:${payer}`,
+          group: '付款人',
+          label: opt?.label || payer,
+          onRemove: () =>
+            setPayerFilter(payerFilter.filter((v) => v !== payer)),
+        });
+      }
+      for (const ch of channelFilter) {
+        const opt = channelOptions.find((o) => o.value === ch);
+        chips.push({
+          key: `ch:${ch}`,
+          group: '渠道',
+          label: opt?.label || ch,
+          onRemove: () =>
+            setChannelFilter(channelFilter.filter((v) => v !== ch)),
+        });
+      }
+      for (const accId of accountFilter) {
+        const opt = accountOptions.find((o) => o.value === accId);
+        chips.push({
+          key: `acc:${accId}`,
+          group: '账户',
+          label: opt?.label || accId,
+          onRemove: () =>
+            setAccountFilter(accountFilter.filter((v) => v !== accId)),
+        });
+      }
+    }
+
+    for (const status of lockFilter) {
+      const opt = lockOptions.find((o) => o.value === status);
+      chips.push({
+        key: `lock:${status}`,
+        group: '锁定',
+        label: opt?.label || status,
+        onRemove: () => setLockFilter(lockFilter.filter((v) => v !== status)),
+      });
+    }
+
+    return chips;
+  }, [
+    ledgerTab,
+    searchTerms,
+    majorFilter,
+    subFilter,
+    sourceFilter,
+    payerFilter,
+    channelFilter,
+    accountFilter,
+    lockFilter,
+    majorOptions,
+    payerOptions,
+    channelOptions,
+    accountOptions,
+    lockOptions,
+  ]);
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setMajorFilter([]);
+    setSubFilter([]);
+    setSourceFilter([]);
+    setPayerFilter([]);
+    setChannelFilter([]);
+    setAccountFilter([]);
+    setLockFilter([]);
   };
 
   return (
@@ -539,7 +704,75 @@ export function LedgerView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {ledgerTab === 'expenses' && selectedVisibleExpenses.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => setMergeModalOpen(true)}
+              data-testid="batch-merge-expenses-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md whitespace-nowrap transition-colors"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>合并为合单 ({selectedVisibleExpenses.length})</span>
+            </button>
+          )}
+
+          {ledgerTab === 'expenses' && filteredMergedExpenses.length > 0 && (
+            <div
+              data-testid="batch-merged-controls"
+              className="inline-flex items-center rounded-md border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/70 dark:bg-indigo-950/40 overflow-hidden"
+            >
+              <button
+                type="button"
+                disabled={batchCollapsedCount === 0}
+                onClick={() => handleBatchMergedExpanded(true)}
+                aria-label={
+                  isTargetingSelectedMerged
+                    ? `一键展开已选的 ${batchMergedTargets.length} 笔合单`
+                    : `一键展开全部 ${batchMergedTargets.length} 笔合单`
+                }
+                title={
+                  isTargetingSelectedMerged
+                    ? '展开已勾选的合单明细'
+                    : '展开当前列表中的所有合单明细（勾选合单后可仅操作已选项）'
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+              >
+                <ChevronsUpDown className="w-3.5 h-3.5" />
+                <span>
+                  {isTargetingSelectedMerged ? '展开已选合单' : '展开全部合单'} (
+                  {batchMergedTargets.length})
+                </span>
+              </button>
+              <span
+                aria-hidden="true"
+                className="w-px h-4 bg-indigo-200 dark:bg-indigo-800"
+              />
+              <button
+                type="button"
+                disabled={batchExpandedCount === 0}
+                onClick={() => handleBatchMergedExpanded(false)}
+                aria-label={
+                  isTargetingSelectedMerged
+                    ? `一键折叠已选的 ${batchMergedTargets.length} 笔合单`
+                    : `一键折叠全部 ${batchMergedTargets.length} 笔合单`
+                }
+                title={
+                  isTargetingSelectedMerged
+                    ? '折叠已勾选的合单明细'
+                    : '折叠当前列表中的所有合单明细（勾选合单后可仅操作已选项）'
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+              >
+                <ChevronsDownUp className="w-3.5 h-3.5" />
+                <span>
+                  {isTargetingSelectedMerged ? '折叠已选合单' : '折叠全部合单'} (
+                  {batchMergedTargets.length})
+                </span>
+              </button>
+            </div>
+          )}
+
           {ledgerTab === 'expenses' && unlockableByActorIds.length > 0 && (
             <button
               type="button"
@@ -571,116 +804,130 @@ export function LedgerView({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索项目、分单明细或备注..."
-            aria-label="搜索消费或收入记录"
-            className="w-full pl-9 pr-3 py-2 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900/10 dark:focus:ring-slate-400/20"
+            placeholder="搜索项目/渠道/来源，多关键词用 ; 分隔（如 山姆; 支付宝）"
+            aria-label="搜索消费或收入记录（支持分号分隔多关键词）"
+            className="w-full pl-9 pr-8 py-2 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900/10 dark:focus:ring-slate-400/20"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="清空搜索关键词"
+              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 absolute right-2 top-1/2 -translate-y-1/2 rounded"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {ledgerTab === 'expenses' && (
           <>
-            <select
-              aria-label="按支出大类筛选"
-              value={majorFilter}
-              onChange={(e) => {
-                setMajorFilter(e.target.value);
-                setSubFilter('ALL');
-              }}
-              className="px-3 py-2 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">全部支出大类</option>
-              {effectiveCategories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.icon} {cat.shortLabel}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="支出大类"
+              placeholder="全部支出大类"
+              options={majorOptions}
+              selected={majorFilter}
+              onChange={handleMajorFilterChange}
+              testId="filter-major"
+            />
 
-            <select
-              aria-label="按细分分类筛选"
-              value={subFilter}
-              onChange={(e) => setSubFilter(e.target.value)}
-              className="px-3 py-2 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">全部细分分类</option>
-              {subCategoryOptions.map((sub) => (
-                <option key={sub} value={sub}>
-                  {sub}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="细分分类"
+              placeholder="全部细分分类"
+              options={subCategoryOptions}
+              selected={subFilter}
+              onChange={setSubFilter}
+              searchable
+              testId="filter-sub"
+            />
 
-            <select
-              aria-label="按购买平台来源筛选"
-              value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
-              className="px-3 py-2 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">全部购买来源</option>
-              <option value="NONE">无来源</option>
-              {effectiveSources.map((src) => (
-                <option key={src} value={src}>
-                  {src}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="购买来源"
+              placeholder="全部购买来源"
+              options={sourceOptions}
+              selected={sourceFilter}
+              onChange={setSourceFilter}
+              align="right"
+              testId="filter-source"
+            />
 
-            <select
-              aria-label="按付款人筛选"
-              value={payerFilter}
-              onChange={(e) => setPayerFilter(e.target.value as PayerType | 'ALL')}
-              className="px-3 py-2 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">全部付款人</option>
-              <option value="A">{settings.partnerA.name}</option>
-              <option value="B">{settings.partnerB.name}</option>
-              <option value="shared">共同账户</option>
-            </select>
+            <MultiSelectFilter
+              label="付款人"
+              placeholder="全部付款人"
+              options={payerOptions}
+              selected={payerFilter}
+              onChange={(next) => setPayerFilter(next as PayerType[])}
+              testId="filter-payer"
+            />
 
-            <select
-              aria-label="按支付方式筛选"
-              value={channelFilter}
-              onChange={(e) =>
-                setChannelFilter(e.target.value as PaymentChannel | 'ALL')
-              }
-              className="px-3 py-2 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">全部支付方式</option>
-              {PAYMENT_CHANNELS.map((ch) => (
-                <option key={ch.id} value={ch.id}>
-                  {ch.icon} {ch.label}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="支付方式"
+              placeholder="全部支付方式"
+              options={channelOptions}
+              selected={channelFilter}
+              onChange={(next) => setChannelFilter(next as PaymentChannel[])}
+              testId="filter-channel"
+            />
 
-            <select
-              aria-label="按付款账户筛选"
-              value={accountFilter}
-              onChange={(e) => setAccountFilter(e.target.value)}
-              className="px-3 py-2 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">全部银行卡 / 账户</option>
-              {settings.accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {formatAccountDisplay(acc, settings)}
-                </option>
-              ))}
-            </select>
+            <MultiSelectFilter
+              label="银行卡 / 账户"
+              placeholder="全部银行卡 / 账户"
+              options={accountOptions}
+              selected={accountFilter}
+              onChange={setAccountFilter}
+              testId="filter-account"
+            />
           </>
         )}
 
-        <select
-          aria-label="按锁定状态筛选"
-          value={lockFilter}
-          onChange={(e) => setLockFilter(e.target.value as LockStatus | 'ALL')}
-          className="px-3 py-2 text-base sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-        >
-          <option value="ALL">全部锁定状态</option>
-          <option value="unlocked">未锁定（可自由删改）</option>
-          <option value="locked_A">{settings.partnerA.name} 单方锁定</option>
-          <option value="locked_B">{settings.partnerB.name} 单方锁定</option>
-          <option value="dual_locked">双方已锁定（禁删）</option>
-        </select>
+        <MultiSelectFilter
+          label="锁定状态"
+          placeholder="全部锁定状态"
+          options={lockOptions}
+          selected={lockFilter}
+          onChange={(next) => setLockFilter(next as LockStatus[])}
+          align="right"
+          testId="filter-lock"
+        />
+
+        {activeFilterChips.length > 0 && (
+          <div
+            data-testid="active-filters-bar"
+            className="col-span-full flex flex-wrap items-center justify-between gap-2 pt-2 mt-0.5 border-t border-slate-100 dark:border-slate-800 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                已启用的多项筛选（同类命中任一）：
+              </span>
+              {activeFilterChips.map((chip) => (
+                <span
+                  key={chip.key}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                >
+                  <span className="text-slate-400 dark:text-slate-500">
+                    {chip.group}:
+                  </span>
+                  <span>{chip.label}</span>
+                  <button
+                    type="button"
+                    onClick={chip.onRemove}
+                    aria-label={`移除筛选 ${chip.group} ${chip.label}`}
+                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-100"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+            >
+              清空全部筛选
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Desktop Data Table (md+) */}
@@ -1735,16 +1982,48 @@ export function LedgerView({
                 {formatCurrency(selectedStats.total)}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={clearCurrentSelection}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-white/15 dark:bg-slate-900/15 hover:bg-white/25 dark:hover:bg-slate-900/25 shrink-0"
-            >
-              清空已选
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {ledgerTab === 'expenses' && selectedVisibleExpenses.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => setMergeModalOpen(true)}
+                  data-testid="mobile-batch-merge-btn"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 whitespace-nowrap"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>合并为合单</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearCurrentSelection}
+                className="px-3 py-1.5 text-xs font-medium rounded-lg bg-white/15 dark:bg-slate-900/15 hover:bg-white/25 dark:hover:bg-slate-900/25 shrink-0"
+              >
+                清空
+              </button>
+            </div>
           </div>
         )}
       </div>
+
+      {/* Batch Merge Expenses into One Merged Order Modal */}
+      <MergeExpensesModal
+        open={mergeModalOpen}
+        selectedExpenses={selectedVisibleExpenses}
+        settings={settings}
+        activePartner={activePartner}
+        onClose={() => setMergeModalOpen(false)}
+        onConfirmMerge={async (sourceExpenses, payload) => {
+          const created = await onBatchMergeExpenses(sourceExpenses, payload);
+          setSelectedExpenseIds({});
+          if (created?.id) {
+            setExpandedMergedIds((prev) => ({
+              ...prev,
+              [created.id]: true,
+            }));
+          }
+        }}
+      />
 
       {/* Delete Confirmation Dialog */}
       <ConfirmDeleteModal

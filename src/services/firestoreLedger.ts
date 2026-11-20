@@ -594,6 +594,109 @@ export const firestoreLedgerService = {
     }
   },
 
+  async mergeExpensesIntoOne(
+    ctx: HouseholdContext,
+    settings: HouseholdSettings,
+    sourceExpenses: ExpenseRecord[],
+    payload: {
+      date: string;
+      title: string;
+      amount: number;
+      payer: ExpenseRecord['payer'];
+      paymentChannel: ExpenseRecord['paymentChannel'];
+      accountId?: string;
+      purchaseSource?: string;
+      notes?: string;
+      splitItems: NonNullable<ExpenseRecord['splitItems']>;
+      lockOnCreate: boolean;
+      actor: PartnerId;
+    }
+  ): Promise<ExpenseRecord> {
+    if (sourceExpenses.length < 2) {
+      throw new Error('请至少勾选 2 笔支出记录后再合并为合单。');
+    }
+    const actor = sanitizeActor(payload.actor);
+    for (const src of sourceExpenses) {
+      const check = canDeleteRecord(src, actor);
+      if (!check.allowed) {
+        throw new Error(
+          `「${src.title}」处于锁定状态，请先解锁后再参与合并。`
+        );
+      }
+    }
+
+    const id = makeDocId('exp');
+    const nowIso = new Date().toISOString();
+    const matchedAccount = payload.accountId
+      ? settings.accounts.find((a) => a.id === payload.accountId)
+      : undefined;
+    const accountLabelSnapshot = matchedAccount
+      ? formatAccountDisplay(matchedAccount, settings)
+      : '';
+
+    const firstSplit = payload.splitItems[0];
+    const clean = sanitizeExpenseInput({
+      date: payload.date,
+      title: payload.title,
+      majorCategory: firstSplit?.majorCategory || 'daily',
+      majorCategoryId: firstSplit?.majorCategoryId || firstSplit?.majorCategory || 'daily',
+      majorCategoryLabel: firstSplit?.majorCategoryLabel || '日常消费',
+      subCategory: '合单汇总',
+      amount: payload.amount,
+      payer: payload.payer,
+      paymentChannel: payload.paymentChannel || 'wechat',
+      accountId: payload.accountId || '',
+      accountLabelSnapshot,
+      purchaseSource: payload.purchaseSource || '',
+      notes: payload.notes || '',
+      isMerged: true,
+      splitItems: payload.splitItems,
+      lockByA: payload.lockOnCreate && actor === 'A',
+      lockByB: payload.lockOnCreate && actor === 'B',
+      lockedAtA: payload.lockOnCreate && actor === 'A' ? nowIso : '',
+      lockedAtB: payload.lockOnCreate && actor === 'B' ? nowIso : '',
+    });
+
+    if (clean.splitItems.length === 0) {
+      throw new Error('合单至少需要包含 1 笔子明细。');
+    }
+
+    const batch = writeBatch(db);
+    const newRef = doc(db, 'households', ctx.householdId, 'expenses', id);
+    batch.set(newRef, {
+      ownerUid: ctx.ownerUid,
+      memberEmails: ctx.memberEmails,
+      ...clean,
+      createdBy: actor,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const src of sourceExpenses) {
+      assertValidId(src.id, 'sourceExpense.id');
+      batch.delete(doc(db, 'households', ctx.householdId, 'expenses', src.id));
+    }
+
+    const path = `households/${ctx.householdId}/expenses/${id}`;
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+
+    return {
+      id,
+      ...clean,
+      accountId: clean.accountId || undefined,
+      accountLabelSnapshot: clean.accountLabelSnapshot || undefined,
+      lockedAtA: clean.lockedAtA || null,
+      lockedAtB: clean.lockedAtB || null,
+      createdBy: actor,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  },
+
   async toggleExpenseLock(
     ctx: HouseholdContext,
     existing: ExpenseRecord,

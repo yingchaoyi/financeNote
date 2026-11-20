@@ -12,6 +12,7 @@ import type {
   PayerType,
   PaymentAccount,
   PaymentChannel,
+  SplitExpenseItem,
   StatDimension,
   StatDimensionColorToken,
   StatDimensionRole,
@@ -1330,6 +1331,35 @@ export function calculateSelectedTotal(
   };
 }
 
+export function parseSearchTerms(query: string): string[] {
+  if (!query || !query.trim()) return [];
+  const seen = new Set<string>();
+  const terms: string[] = [];
+  for (const part of query.split(/[;；]+/)) {
+    const clean = part.trim().toLowerCase();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      terms.push(clean);
+    }
+  }
+  return terms;
+}
+
+export function matchesAnySearchTerm(
+  fields: ReadonlyArray<string | undefined | null>,
+  terms: ReadonlyArray<string>
+): boolean {
+  if (terms.length === 0) return true;
+  const haystacks: string[] = [];
+  for (const f of fields) {
+    if (typeof f === 'string' && f.length > 0) {
+      haystacks.push(f.toLowerCase());
+    }
+  }
+  if (haystacks.length === 0) return false;
+  return terms.some((term) => haystacks.some((h) => h.includes(term)));
+}
+
 export function filterExpensesByGranularity(
   expenses: ExpenseRecord[],
   granularity: ExportGranularity,
@@ -1617,6 +1647,396 @@ export function generateExpensesCsv(
   ];
 
   return '\uFEFF' + allLines.join('\n');
+}
+
+export interface LedgerFilterCriteria {
+  selectedMonth: string;
+  searchTerms: string[];
+  majorIds: string[];
+  subCategories: string[];
+  sources: string[];
+  payers: PayerType[];
+  channels: PaymentChannel[];
+  accountIds: string[];
+  lockStatuses: LockStatus[];
+}
+
+export function matchesMultiSource(
+  purchaseSource: string | undefined,
+  selectedSources: string[]
+): boolean {
+  if (selectedSources.length === 0) return true;
+  const trimmed = (purchaseSource || '').trim();
+  return selectedSources.some((src) =>
+    src === 'NONE' ? trimmed === '' : trimmed === src
+  );
+}
+
+export function matchesSplitItemFilters(
+  item: SplitExpenseItem,
+  criteria: Pick<
+    LedgerFilterCriteria,
+    'majorIds' | 'subCategories' | 'sources' | 'searchTerms'
+  >,
+  settings: HouseholdSettings,
+  options?: {
+    ignoreSourceCheck?: boolean;
+    ignoreSearchCheck?: boolean;
+  }
+): boolean {
+  if (criteria.majorIds.length > 0) {
+    const itemMajorId = item.majorCategoryId || item.majorCategory;
+    const hitMajor = criteria.majorIds.some(
+      (id) => itemMajorId === id || item.majorCategory === id
+    );
+    if (!hitMajor) return false;
+  }
+
+  if (
+    criteria.subCategories.length > 0 &&
+    !criteria.subCategories.includes(item.subCategory)
+  ) {
+    return false;
+  }
+
+  if (
+    !options?.ignoreSourceCheck &&
+    !matchesMultiSource(item.purchaseSource, criteria.sources)
+  ) {
+    return false;
+  }
+
+  if (!options?.ignoreSearchCheck && criteria.searchTerms.length > 0) {
+    const itemMeta = resolveExpenseMajorCategoryMeta(
+      {
+        majorCategory: item.majorCategory,
+        majorCategoryId: item.majorCategoryId,
+        majorCategoryLabel: item.majorCategoryLabel,
+      },
+      settings
+    );
+    const hit = matchesAnySearchTerm(
+      [
+        item.title,
+        item.subCategory,
+        itemMeta.shortLabel,
+        itemMeta.label,
+        item.purchaseSource || '无来源',
+        item.notes,
+      ],
+      criteria.searchTerms
+    );
+    if (!hit) return false;
+  }
+
+  return true;
+}
+
+export function filterLedgerExpenses(
+  expenses: ExpenseRecord[],
+  criteria: LedgerFilterCriteria,
+  settings: HouseholdSettings
+): ExpenseRecord[] {
+  return expenses
+    .filter((e) => {
+      if (!matchesPeriodFilter(e.date, criteria.selectedMonth)) {
+        return false;
+      }
+
+      const effectivePayer = resolveExpensePayer(e, settings.accounts);
+      if (
+        criteria.payers.length > 0 &&
+        !criteria.payers.includes(effectivePayer)
+      ) {
+        return false;
+      }
+
+      if (
+        criteria.channels.length > 0 &&
+        !criteria.channels.includes(e.paymentChannel || 'other')
+      ) {
+        return false;
+      }
+
+      if (
+        criteria.accountIds.length > 0 &&
+        (!e.accountId || !criteria.accountIds.includes(e.accountId))
+      ) {
+        return false;
+      }
+
+      if (
+        criteria.lockStatuses.length > 0 &&
+        !criteria.lockStatuses.includes(getLockStatus(e))
+      ) {
+        return false;
+      }
+
+      const payerLabel = getPayerLabel(effectivePayer, settings);
+      const chMeta = getChannelMeta(e.paymentChannel);
+      const accountLabel = resolveExpenseAccountLabel(e, settings);
+
+      if (e.isMerged) {
+        const splitItems = Array.isArray(e.splitItems) ? e.splitItems : [];
+        const parentSourceHit = matchesMultiSource(
+          e.purchaseSource,
+          criteria.sources
+        );
+        const parentSearchHit =
+          criteria.searchTerms.length === 0 ||
+          matchesAnySearchTerm(
+            [
+              e.title,
+              e.date,
+              e.purchaseSource || '无来源',
+              e.notes,
+              payerLabel,
+              chMeta.label,
+              accountLabel,
+              '合单',
+            ],
+            criteria.searchTerms
+          );
+
+        const hasCategoryFilter =
+          criteria.majorIds.length > 0 || criteria.subCategories.length > 0;
+
+        if (hasCategoryFilter) {
+          return splitItems.some((item) =>
+            matchesSplitItemFilters(item, criteria, settings, {
+              ignoreSourceCheck: parentSourceHit,
+              ignoreSearchCheck: parentSearchHit,
+            })
+          );
+        }
+
+        if (criteria.sources.length > 0 && !parentSourceHit) {
+          const anyChildSourceHit = splitItems.some((item) =>
+            matchesSplitItemFilters(item, criteria, settings, {
+              ignoreSearchCheck: parentSearchHit,
+            })
+          );
+          if (!anyChildSourceHit) return false;
+        }
+
+        if (criteria.searchTerms.length > 0 && !parentSearchHit) {
+          const anyChildSearchHit = splitItems.some((item) =>
+            matchesSplitItemFilters(item, criteria, settings, {
+              ignoreSourceCheck: parentSourceHit,
+            })
+          );
+          if (!anyChildSearchHit) return false;
+        }
+
+        return true;
+      }
+
+      if (criteria.majorIds.length > 0) {
+        const expMajorId = e.majorCategoryId || e.majorCategory;
+        const hitMajor = criteria.majorIds.some(
+          (id) => expMajorId === id || e.majorCategory === id
+        );
+        if (!hitMajor) return false;
+      }
+
+      if (
+        criteria.subCategories.length > 0 &&
+        !criteria.subCategories.includes(e.subCategory)
+      ) {
+        return false;
+      }
+
+      if (!matchesMultiSource(e.purchaseSource, criteria.sources)) {
+        return false;
+      }
+
+      if (criteria.searchTerms.length > 0) {
+        const expMeta = resolveExpenseMajorCategoryMeta(e, settings);
+        const hit = matchesAnySearchTerm(
+          [
+            e.title,
+            e.date,
+            e.subCategory,
+            expMeta.shortLabel,
+            expMeta.label,
+            e.purchaseSource || '无来源',
+            e.notes,
+            payerLabel,
+            chMeta.label,
+            accountLabel,
+          ],
+          criteria.searchTerms
+        );
+        if (!hit) return false;
+      }
+
+      return true;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function filterLedgerIncomes(
+  incomes: IncomeRecord[],
+  criteria: Pick<
+    LedgerFilterCriteria,
+    'selectedMonth' | 'searchTerms' | 'lockStatuses'
+  >,
+  settings: HouseholdSettings
+): IncomeRecord[] {
+  return incomes
+    .filter((inc) => {
+      if (!matchesPeriodFilter(inc.date, criteria.selectedMonth)) {
+        return false;
+      }
+      if (
+        criteria.lockStatuses.length > 0 &&
+        !criteria.lockStatuses.includes(getLockStatus(inc))
+      ) {
+        return false;
+      }
+      if (criteria.searchTerms.length > 0) {
+        const recipientLabel =
+          inc.recipient === 'A'
+            ? settings.partnerA.name
+            : inc.recipient === 'B'
+              ? settings.partnerB.name
+              : '共同账户';
+        const hit = matchesAnySearchTerm(
+          [inc.title, inc.date, inc.category, recipientLabel, inc.notes],
+          criteria.searchTerms
+        );
+        if (!hit) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return isoDate;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  return dt.toISOString().slice(0, 10);
+}
+
+export interface MergedOrderDraft {
+  title: string;
+  date: string;
+  amount: number;
+  payer: PayerType;
+  paymentChannel: PaymentChannel;
+  accountId: string;
+  purchaseSource: string;
+  splitItems: SplitExpenseItem[];
+  sourceIds: string[];
+  lockedExpenses: ExpenseRecord[];
+}
+
+export function buildMergedOrderDraft(
+  selectedExpenses: ExpenseRecord[],
+  settings: HouseholdSettings
+): MergedOrderDraft {
+  const sorted = [...selectedExpenses].sort((a, b) =>
+    b.date.localeCompare(a.date)
+  );
+  const lockedExpenses = sorted.filter((e) => e.lockByA || e.lockByB);
+
+  const splitItems: SplitExpenseItem[] = [];
+  let seq = 1;
+  for (const exp of sorted) {
+    if (exp.isMerged && Array.isArray(exp.splitItems) && exp.splitItems.length > 0) {
+      for (const child of exp.splitItems) {
+        splitItems.push({
+          ...child,
+          id: `sp-merge-${seq++}-${child.id.slice(-6)}`,
+        });
+      }
+    } else {
+      const meta = resolveExpenseMajorCategoryMeta(exp, settings);
+      splitItems.push({
+        id: `sp-merge-${seq++}-${exp.id.slice(-6)}`,
+        title: exp.title,
+        majorCategory: meta.statGroup,
+        majorCategoryId: meta.id,
+        majorCategoryLabel: meta.label,
+        subCategory: exp.subCategory || '其他',
+        amount: roundCents(exp.amount),
+        purchaseSource: exp.purchaseSource?.trim() || undefined,
+        notes: exp.notes?.trim() || undefined,
+      });
+    }
+  }
+
+  const totalAmount = roundCents(
+    splitItems.reduce((sum, item) => sum + item.amount, 0)
+  );
+
+  // Pick latest date among selected expenses
+  const latestDate = sorted[0]?.date || new Date().toISOString().slice(0, 10);
+
+  // Determine common purchase source if all non-empty sources match
+  const nonEmptySources = Array.from(
+    new Set(
+      sorted
+        .map((e) => (e.purchaseSource || '').trim())
+        .filter((s) => s !== '' && s !== '无来源')
+    )
+  );
+  const commonSource = nonEmptySources.length === 1 ? nonEmptySources[0] : '';
+
+  // Pick most frequent payer, channel, and accountId among selected expenses
+  const pickMostFrequent = <T extends string>(values: T[], fallback: T): T => {
+    const counts = new Map<T, number>();
+    for (const v of values) {
+      counts.set(v, (counts.get(v) || 0) + 1);
+    }
+    let best = fallback;
+    let bestCount = -1;
+    for (const [val, count] of counts.entries()) {
+      if (count > bestCount) {
+        best = val;
+        bestCount = count;
+      }
+    }
+    return best;
+  };
+
+  const resolvedPayers = sorted.map((e) =>
+    resolveExpensePayer(e, settings.accounts)
+  );
+  const defaultPayer = pickMostFrequent<PayerType>(resolvedPayers, 'A');
+  const defaultChannel = pickMostFrequent<PaymentChannel>(
+    sorted.map((e) => e.paymentChannel || 'wechat'),
+    'wechat'
+  );
+  const nonEmptyAccountIds = sorted
+    .map((e) => e.accountId || '')
+    .filter(Boolean);
+  const defaultAccountId =
+    nonEmptyAccountIds.length > 0
+      ? pickMostFrequent(nonEmptyAccountIds, nonEmptyAccountIds[0])
+      : '';
+
+  const defaultTitle = commonSource
+    ? `${commonSource}合单 (${splitItems.length}笔)`
+    : `合并消费 (${splitItems.length}笔)`;
+
+  return {
+    title: defaultTitle,
+    date: latestDate,
+    amount: totalAmount,
+    payer: defaultPayer,
+    paymentChannel: defaultChannel,
+    accountId: defaultAccountId,
+    purchaseSource: commonSource,
+    splitItems,
+    sourceIds: sorted.map((e) => e.id),
+    lockedExpenses,
+  };
 }
 
 function roundCents(val: number): number {

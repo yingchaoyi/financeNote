@@ -49,6 +49,7 @@ import { DualUnlockModal } from './components/DualUnlockModal';
 import { EntryModal, type EntryMode } from './components/EntryModal';
 import { ExportModal } from './components/ExportModal';
 import { LedgerView } from './components/LedgerView';
+import type { BatchMergeSubmitPayload } from './components/MergeExpensesModal';
 import { OverviewView } from './components/OverviewView';
 import { PeriodPicker } from './components/PeriodPicker';
 import { SettingsView } from './components/SettingsView';
@@ -522,6 +523,26 @@ export default function App() {
     }
   };
 
+  const handleBatchMergeExpenses = async (
+    sourceExpenses: ExpenseRecord[],
+    payload: BatchMergeSubmitPayload
+  ): Promise<ExpenseRecord | void> => {
+    if (!householdCtx) return;
+    const created = await firestoreLedgerService.mergeExpensesIntoOne(
+      householdCtx,
+      effectiveSettings,
+      sourceExpenses,
+      {
+        ...payload,
+        actor: activePartner,
+      }
+    );
+    showToast(
+      `已将 ${sourceExpenses.length} 笔消费合并为「${created.title}」（含 ${created.splitItems?.length || 0} 笔子明细）`
+    );
+    return created;
+  };
+
   const handleSaveSplitItem = async (
     parentExpense: ExpenseRecord,
     item: SplitExpenseItem,
@@ -731,7 +752,7 @@ export default function App() {
   // Executive Google Sign-In Gate for persistent cloud storage
   if (!user) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-4 sm:p-6 safe-top safe-bottom">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:p-6">
         <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xs p-5 sm:p-7 space-y-5">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1.5 min-w-0">
@@ -1114,7 +1135,7 @@ export default function App() {
         </header>
 
         {/* Main Content Viewport */}
-        <main className="flex-1 p-3.5 sm:p-6 safe-bottom max-w-[1320px] w-full mx-auto">
+        <main className="flex-1 px-3.5 pt-3.5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-6 max-w-[1320px] w-full mx-auto">
           {activeTab === 'overview' && (
             <OverviewView
               expenses={expenses}
@@ -1184,6 +1205,7 @@ export default function App() {
               }
               onBulkLockMonth={handleBulkLockMonth}
               onConvertToMerged={handleConvertToMerged}
+              onBatchMergeExpenses={handleBatchMergeExpenses}
               onAddSplitItem={(parentExp) => {
                 setEditingExpense(null);
                 setSplitParentExpenseId(parentExp.id);

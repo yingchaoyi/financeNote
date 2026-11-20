@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ACCOUNT_TYPES,
   DEFAULT_PURCHASE_SOURCES,
+  buildMergedOrderDraft,
   calculateAnnualSummary,
   calculatePaymentSummary,
   calculatePeriodSummary,
@@ -12,6 +13,8 @@ import {
   expandExpensesForStats,
   filterExpensesByGranularity,
   filterIncomesByGranularity,
+  filterLedgerExpenses,
+  filterLedgerIncomes,
   generateExpensesCsv,
   getAccountTypeMeta,
   getEffectiveCategories,
@@ -26,12 +29,17 @@ import {
   getPurchaseSourceLabel,
   getWeekRange,
   isCustomPeriodKey,
+  matchesAnySearchTerm,
+  matchesMultiSource,
   matchesPeriodFilter,
   parseCustomDateRange,
   parsePeriodFilter,
+  parseSearchTerms,
   resolveExpenseMajorCategoryMeta,
   resolveExpensePayer,
   resolveStatDimensionMeta,
+  shiftIsoDate,
+  type LedgerFilterCriteria,
 } from './finance';
 import type {
   BudgetConfig,
@@ -905,6 +913,347 @@ test('calculateSelectedTotal sums only checked items in current filtered list wi
   assert.equal(empty.count, 0);
   assert.equal(empty.total, 0);
 });
+
+test('parseSearchTerms splits English/Chinese semicolons, trims, lowercases, and deduplicates', () => {
+  assert.deepEqual(parseSearchTerms(''), []);
+  assert.deepEqual(parseSearchTerms('   ; ；  '), []);
+  assert.deepEqual(parseSearchTerms('山姆'), ['山姆']);
+  assert.deepEqual(parseSearchTerms('山姆; 支付宝'), ['山姆', '支付宝']);
+  assert.deepEqual(parseSearchTerms('山姆；支付宝;  高达 ；  山姆 ;'), [
+    '山姆',
+    '支付宝',
+    '高达',
+  ]);
+  assert.deepEqual(parseSearchTerms('Apple; APPLE ; apple'), ['apple']);
+});
+
+test('matchesAnySearchTerm matches OR-union across multiple fields including title, channel, and source', () => {
+  const terms = parseSearchTerms('山姆; 支付宝');
+  // Matches first term in title/source
+  assert.equal(
+    matchesAnySearchTerm(['山姆会员店 (9件)', '微信支付', '山姆'], terms),
+    true
+  );
+  // Matches second term in payment channel
+  assert.equal(
+    matchesAnySearchTerm(['外卖午餐', '支付宝', '美团'], terms),
+    true
+  );
+  // Matches neither term
+  assert.equal(
+    matchesAnySearchTerm(['物业管理费', '微信支付', '无来源', undefined, null], terms),
+    false
+  );
+  // Case-insensitive match
+  assert.equal(
+    matchesAnySearchTerm(['Happy Call 不粘锅'], parseSearchTerms('happy; 京东')),
+    true
+  );
+  // Empty search terms match everything
+  assert.equal(matchesAnySearchTerm(['任意项目'], []), true);
+});
+
+test('filterLedgerExpenses supports multi-select subcategories (e.g. 厨房调味 + 买菜生鲜) across normal and merged orders', () => {
+  const settings: HouseholdSettings = {
+    householdName: '测试账本',
+    moveInDate: '2026-06-01',
+    partnerA: { id: 'A', name: '比卡超' },
+    partnerB: { id: 'B', name: '波加曼' },
+    accounts: sampleAccounts,
+    budgets: baseBudgets,
+    purchaseSources: ['山姆', '淘宝', '京东'],
+  };
+
+  const expenses: ExpenseRecord[] = [
+    makeExpense({
+      id: 'e-veggie',
+      date: '2026-11-18',
+      title: '盒马鲜生',
+      majorCategory: 'daily',
+      subCategory: '买菜生鲜',
+      purchaseSource: '淘宝',
+      payer: 'A',
+      paymentChannel: 'alipay',
+      accountId: 'acc-boc',
+      lockByA: true,
+      lockByB: false,
+    }),
+    makeExpense({
+      id: 'e-spice',
+      date: '2026-11-17',
+      title: '酱油蚝油套装',
+      majorCategory: 'daily',
+      subCategory: '厨房调味',
+      purchaseSource: '',
+      payer: 'B',
+      paymentChannel: 'wechat',
+      accountId: 'acc-citic',
+      lockByA: false,
+      lockByB: false,
+    }),
+    makeExpense({
+      id: 'e-rent',
+      date: '2026-11-16',
+      title: '11月房租',
+      majorCategory: 'fixed',
+      subCategory: '房租',
+      purchaseSource: '',
+      payer: 'shared',
+      paymentChannel: 'card_direct',
+      accountId: 'acc-shared',
+      lockByA: true,
+      lockByB: true,
+    }),
+    makeExpense({
+      id: 'e-merged-sams',
+      date: '2026-11-15',
+      title: '山姆会员店 (合单)',
+      majorCategory: 'daily',
+      subCategory: '合单汇总',
+      purchaseSource: '山姆',
+      payer: 'B',
+      paymentChannel: 'alipay',
+      accountId: 'acc-citic',
+      isMerged: true,
+      splitItems: [
+        {
+          id: 'sp-salt',
+          title: '莫顿牌无碘盐',
+          majorCategory: 'daily',
+          subCategory: '厨房调味',
+          amount: 19.9,
+          purchaseSource: '山姆',
+        },
+        {
+          id: 'sp-milk',
+          title: '鲜牛奶',
+          majorCategory: 'daily',
+          subCategory: '水果零食',
+          amount: 17.9,
+          purchaseSource: '山姆',
+        },
+      ],
+    }),
+  ];
+
+  const baseCriteria: LedgerFilterCriteria = {
+    selectedMonth: 'ALL',
+    searchTerms: [],
+    majorIds: [],
+    subCategories: [],
+    sources: [],
+    payers: [],
+    channels: [],
+    accountIds: [],
+    lockStatuses: [],
+  };
+
+  // Multi-select subcategories: 厨房调味 OR 买菜生鲜 (matches normal veggie, normal spice, and merged order containing salt)
+  const subMatched = filterLedgerExpenses(
+    expenses,
+    { ...baseCriteria, subCategories: ['厨房调味', '买菜生鲜'] },
+    settings
+  );
+  assert.deepEqual(
+    subMatched.map((e) => e.id),
+    ['e-veggie', 'e-spice', 'e-merged-sams']
+  );
+
+  // Multi-select purchase sources: NONE (无来源) OR 山姆
+  assert.equal(matchesMultiSource('', ['NONE', '山姆']), true);
+  assert.equal(matchesMultiSource('山姆', ['NONE', '山姆']), true);
+  assert.equal(matchesMultiSource('淘宝', ['NONE', '山姆']), false);
+  const sourceMatched = filterLedgerExpenses(
+    expenses,
+    { ...baseCriteria, sources: ['NONE', '山姆'] },
+    settings
+  );
+  assert.deepEqual(
+    sourceMatched.map((e) => e.id),
+    ['e-spice', 'e-rent', 'e-merged-sams']
+  );
+
+  // Multi-select across multiple dimensions (AND across dimensions, OR within each dimension):
+  // subCategories in [厨房调味, 买菜生鲜] AND channels in [alipay] AND payers in [A, B]
+  const combined = filterLedgerExpenses(
+    expenses,
+    {
+      ...baseCriteria,
+      subCategories: ['厨房调味', '买菜生鲜'],
+      channels: ['alipay'],
+      payers: ['A', 'B'],
+    },
+    settings
+  );
+  assert.deepEqual(
+    combined.map((e) => e.id),
+    ['e-veggie', 'e-merged-sams']
+  );
+
+  // Multi-select subcategories + parent-level search term ('支付宝') on merged order
+  const mergedParentSearchWithChildSub = filterLedgerExpenses(
+    expenses,
+    {
+      ...baseCriteria,
+      subCategories: ['厨房调味'],
+      searchTerms: parseSearchTerms('支付宝'),
+    },
+    settings
+  );
+  assert.deepEqual(
+    mergedParentSearchWithChildSub.map((e) => e.id),
+    ['e-merged-sams']
+  );
+
+  // Multi-select lock statuses: unlocked OR dual_locked
+  const lockMatched = filterLedgerExpenses(
+    expenses,
+    { ...baseCriteria, lockStatuses: ['unlocked', 'dual_locked'] },
+    settings
+  );
+  assert.deepEqual(
+    lockMatched.map((e) => e.id),
+    ['e-spice', 'e-rent', 'e-merged-sams']
+  );
+
+  // Multi-select lock statuses on incomes
+  const incomes: IncomeRecord[] = [
+    {
+      id: 'i1',
+      date: '2026-11-05',
+      title: '工资',
+      category: '工资薪金',
+      amount: 10000,
+      recipient: 'A',
+      lockByA: true,
+      lockByB: false,
+      createdBy: 'A',
+      createdAt: '2026-11-05T00:00:00Z',
+    },
+    {
+      id: 'i2',
+      date: '2026-11-10',
+      title: '奖金',
+      category: '奖金津贴',
+      amount: 2000,
+      recipient: 'B',
+      lockByA: false,
+      lockByB: false,
+      createdBy: 'B',
+      createdAt: '2026-11-10T00:00:00Z',
+    },
+  ];
+  const matchedIncomes = filterLedgerIncomes(
+    incomes,
+    {
+      selectedMonth: 'ALL',
+      searchTerms: [],
+      lockStatuses: ['unlocked', 'locked_A'],
+    },
+    settings
+  );
+  assert.equal(matchedIncomes.length, 2);
+});
+
+test('shiftIsoDate steps previous/next day accurately across month, year, and leap-year boundaries', () => {
+  assert.equal(shiftIsoDate('2026-07-29', -1), '2026-07-28');
+  assert.equal(shiftIsoDate('2026-07-29', 1), '2026-07-30');
+  assert.equal(shiftIsoDate('2026-03-01', -1), '2026-02-28');
+  assert.equal(shiftIsoDate('2028-03-01', -1), '2028-02-29');
+  assert.equal(shiftIsoDate('2026-12-31', 1), '2027-01-01');
+  assert.equal(shiftIsoDate('2026-01-01', -1), '2025-12-31');
+});
+
+test('buildMergedOrderDraft consolidates normal and already-merged expenses into splitItems with accurate parent defaults', () => {
+  const settings: HouseholdSettings = {
+    householdName: '测试账本',
+    moveInDate: '2026-06-01',
+    partnerA: { id: 'A', name: '比卡超' },
+    partnerB: { id: 'B', name: '波加曼' },
+    accounts: sampleAccounts,
+    budgets: baseBudgets,
+    purchaseSources: ['山姆', '淘宝', '京东'],
+  };
+
+  const selected: ExpenseRecord[] = [
+    makeExpense({
+      id: 'exp-a',
+      date: '2026-07-28',
+      title: '韩国不粘锅',
+      majorCategory: 'durable',
+      subCategory: '厨房设备',
+      amount: 298.0,
+      payer: 'A',
+      paymentChannel: 'alipay',
+      accountId: 'acc-boc',
+      purchaseSource: '淘宝',
+      notes: '旗舰店',
+    }),
+    makeExpense({
+      id: 'exp-b',
+      date: '2026-07-29',
+      title: '无碘盐 + 生抽',
+      majorCategory: 'daily',
+      subCategory: '厨房调味',
+      amount: 32.45,
+      payer: 'A',
+      paymentChannel: 'alipay',
+      accountId: 'acc-boc',
+      purchaseSource: '淘宝',
+      lockByA: true,
+    }),
+    makeExpense({
+      id: 'exp-already-merged',
+      date: '2026-07-29',
+      title: '原小合单',
+      majorCategory: 'daily',
+      subCategory: '合单汇总',
+      amount: 50.1,
+      payer: 'A',
+      paymentChannel: 'alipay',
+      accountId: 'acc-boc',
+      purchaseSource: '淘宝',
+      isMerged: true,
+      splitItems: [
+        {
+          id: 'c1',
+          title: '厨房纸',
+          majorCategory: 'daily',
+          subCategory: '纸巾日化',
+          amount: 20.1,
+          purchaseSource: '淘宝',
+        },
+        {
+          id: 'c2',
+          title: '保鲜膜',
+          majorCategory: 'daily',
+          subCategory: '纸巾日化',
+          amount: 30.0,
+          purchaseSource: '淘宝',
+        },
+      ],
+    }),
+  ];
+
+  const draft = buildMergedOrderDraft(selected, settings);
+  assert.equal(draft.date, '2026-07-29');
+  assert.equal(draft.purchaseSource, '淘宝');
+  assert.equal(draft.title, '淘宝合单 (4笔)');
+  assert.equal(draft.payer, 'A');
+  assert.equal(draft.paymentChannel, 'alipay');
+  assert.equal(draft.accountId, 'acc-boc');
+  assert.equal(draft.splitItems.length, 4);
+  assert.equal(draft.amount, 380.55);
+  assert.equal(draft.lockedExpenses.length, 1);
+  assert.equal(draft.lockedExpenses[0].id, 'exp-b');
+  assert.deepEqual(
+    draft.splitItems.map((i) => i.title),
+    ['无碘盐 + 生抽', '厨房纸', '保鲜膜', '韩国不粘锅']
+  );
+});
+
+
+
 
 
 
