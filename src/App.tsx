@@ -54,6 +54,7 @@ import { OverviewView } from './components/OverviewView';
 import { PeriodPicker } from './components/PeriodPicker';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar, type NavTab } from './components/Sidebar';
+import { UtilityEnergyView } from './components/UtilityEnergyView';
 import {
   getAvailableMonths,
   isCustomPeriodKey,
@@ -73,6 +74,7 @@ const TAB_LABELS: Record<NavTab, string> = {
   overview: '月度总览',
   ledger: '收支明细',
   annual: '年度图表',
+  utilities: '水电与能源',
   budgets: '预算与账户',
   settings: '共居设置',
 };
@@ -1085,13 +1087,15 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            {activeTab !== 'annual' && activeTab !== 'settings' && (
-              <PeriodPicker
-                value={selectedMonth}
-                availableMonths={availableMonths}
-                onChange={setSelectedMonth}
-              />
-            )}
+            {activeTab !== 'annual' &&
+              activeTab !== 'utilities' &&
+              activeTab !== 'settings' && (
+                <PeriodPicker
+                  value={selectedMonth}
+                  availableMonths={availableMonths}
+                  onChange={setSelectedMonth}
+                />
+              )}
 
             <button
               type="button"
@@ -1230,6 +1234,22 @@ export default function App() {
               incomes={incomes}
               settings={effectiveSettings}
               isDark={theme === 'dark'}
+            />
+          )}
+
+          {activeTab === 'utilities' && (
+            <UtilityEnergyView
+              expenses={expenses}
+              incomes={incomes}
+              settings={effectiveSettings}
+              isDark={theme === 'dark'}
+              onOpenNewEntry={() => {
+                setEditingExpense(null);
+                setSplitParentExpenseId(null);
+                setEditingSplitItem(null);
+                setEntryMode('expense');
+                setEntryModalOpen(true);
+              }}
             />
           )}
 

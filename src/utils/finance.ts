@@ -2073,6 +2073,290 @@ export function buildMergedOrderDraft(
   };
 }
 
+export type UtilityEnergySeriesId =
+  | 'water'
+  | 'electricity'
+  | 'gas'
+  | 'fuel'
+  | 'ev_charging';
+
+export type UtilityEnergyGroup = 'home' | 'vehicle';
+
+export interface UtilityEnergySeriesMeta {
+  id: UtilityEnergySeriesId;
+  label: string;
+  shortLabel: string;
+  group: UtilityEnergyGroup;
+  colorHex: string;
+  darkColorHex: string;
+  swatchClass: string;
+  textClass: string;
+}
+
+export const UTILITY_ENERGY_SERIES: UtilityEnergySeriesMeta[] = [
+  {
+    id: 'water',
+    label: '水费',
+    shortLabel: '水费',
+    group: 'home',
+    colorHex: '#0284C7',
+    darkColorHex: '#38BDF8',
+    swatchClass: 'bg-sky-600 dark:bg-sky-400',
+    textClass: 'text-sky-700 dark:text-sky-400',
+  },
+  {
+    id: 'electricity',
+    label: '电费',
+    shortLabel: '电费',
+    group: 'home',
+    colorHex: '#D97706',
+    darkColorHex: '#FBBF24',
+    swatchClass: 'bg-amber-600 dark:bg-amber-400',
+    textClass: 'text-amber-700 dark:text-amber-400',
+  },
+  {
+    id: 'gas',
+    label: '燃气',
+    shortLabel: '燃气',
+    group: 'home',
+    colorHex: '#E11D48',
+    darkColorHex: '#FB7185',
+    swatchClass: 'bg-rose-600 dark:bg-rose-400',
+    textClass: 'text-rose-700 dark:text-rose-400',
+  },
+  {
+    id: 'fuel',
+    label: '加油',
+    shortLabel: '加油',
+    group: 'vehicle',
+    colorHex: '#7C3AED',
+    darkColorHex: '#A78BFA',
+    swatchClass: 'bg-violet-600 dark:bg-violet-400',
+    textClass: 'text-violet-700 dark:text-violet-400',
+  },
+  {
+    id: 'ev_charging',
+    label: '充电',
+    shortLabel: '充电',
+    group: 'vehicle',
+    colorHex: '#059669',
+    darkColorHex: '#34D399',
+    swatchClass: 'bg-emerald-600 dark:bg-emerald-400',
+    textClass: 'text-emerald-700 dark:text-emerald-400',
+  },
+];
+
+const EV_CHARGING_EXCLUDE_RE = /充电宝|充电线|充电头|充电器|移动电源|无线充/i;
+const EV_CHARGING_RE =
+  /充电|超充|快充|慢充|换电|电桩|特来电|星星充电|小桔充电|开迈斯/i;
+const FUEL_RE = /加油|油费|汽油|柴油|中石化|中石油|壳牌|道达尔|92号|95号|98号|加满油/i;
+const GAS_RE = /燃气|煤气|天然气|燃费|气费/i;
+const WATER_RE = /水费|自来水|水务|水表|交水|缴水/i;
+const ELECTRICITY_RE = /电费|国网|供电|电网|电表|交电|缴电/i;
+
+/**
+ * Classifies an expense (or expanded split item) into one of the 5 tracked
+ * utility & vehicle energy series: 水费 / 电费 / 燃气 / 加油 / 充电.
+ * Priority checks subcategory first, then title, and avoids false positives
+ * such as 充电宝, 矿泉水, 水果, 小家电, or 电影.
+ */
+export function classifyUtilityEnergyExpense(
+  exp: Pick<ExpenseRecord, 'title' | 'subCategory'>
+): UtilityEnergySeriesId | null {
+  const sub = (exp.subCategory || '').trim();
+  const title = (exp.title || '').trim();
+
+  // 1. Subcategory exact/keyword priority (EV charging before electricity)
+  if (sub) {
+    if (!EV_CHARGING_EXCLUDE_RE.test(sub) && EV_CHARGING_RE.test(sub)) {
+      return 'ev_charging';
+    }
+    if (FUEL_RE.test(sub)) return 'fuel';
+    if (GAS_RE.test(sub)) return 'gas';
+    if (WATER_RE.test(sub)) return 'water';
+    if (ELECTRICITY_RE.test(sub)) return 'electricity';
+  }
+
+  // 2. Title keyword fallback
+  if (title) {
+    if (!EV_CHARGING_EXCLUDE_RE.test(title) && EV_CHARGING_RE.test(title)) {
+      return 'ev_charging';
+    }
+    if (FUEL_RE.test(title)) return 'fuel';
+    if (GAS_RE.test(title)) return 'gas';
+    if (WATER_RE.test(title)) return 'water';
+    if (ELECTRICITY_RE.test(title)) return 'electricity';
+  }
+
+  return null;
+}
+
+export interface UtilityEnergyMonthPoint {
+  month: string; // YYYY-MM
+  monthIndex: number; // 0..11
+  label: string; // 1月..12月
+  bySeries: Record<UtilityEnergySeriesId, number>;
+  countsBySeries: Record<UtilityEnergySeriesId, number>;
+  homeTotal: number;
+  vehicleTotal: number;
+  total: number;
+  count: number;
+  hasActivity: boolean;
+}
+
+export interface UtilityEnergySeriesSummary extends UtilityEnergySeriesMeta {
+  total: number;
+  count: number;
+  activeMonthCount: number;
+  avgMonthly: number;
+  maxMonth: string | null;
+  maxAmount: number;
+}
+
+export interface UtilityEnergyMatchedItem {
+  expense: ExpenseRecord;
+  seriesId: UtilityEnergySeriesId;
+  seriesLabel: string;
+}
+
+export interface UtilityEnergyMonthlySummary {
+  year: string;
+  series: UtilityEnergySeriesSummary[];
+  months: UtilityEnergyMonthPoint[];
+  grandTotal: number;
+  homeTotal: number;
+  vehicleTotal: number;
+  activeMonthCount: number;
+  avgMonthlyTotal: number;
+  matchedItems: UtilityEnergyMatchedItem[];
+}
+
+export function calculateUtilityEnergyMonthlySummary(
+  expenses: ExpenseRecord[],
+  year: string
+): UtilityEnergyMonthlySummary {
+  const expanded = expandExpensesForStats(expenses);
+  const months: UtilityEnergyMonthPoint[] = Array.from({ length: 12 }, (_, idx) => {
+    const mm = String(idx + 1).padStart(2, '0');
+    return {
+      month: `${year}-${mm}`,
+      monthIndex: idx,
+      label: `${idx + 1}月`,
+      bySeries: {
+        water: 0,
+        electricity: 0,
+        gas: 0,
+        fuel: 0,
+        ev_charging: 0,
+      },
+      countsBySeries: {
+        water: 0,
+        electricity: 0,
+        gas: 0,
+        fuel: 0,
+        ev_charging: 0,
+      },
+      homeTotal: 0,
+      vehicleTotal: 0,
+      total: 0,
+      count: 0,
+      hasActivity: false,
+    };
+  });
+
+  const seriesLabelMap = new Map<UtilityEnergySeriesId, string>(
+    UTILITY_ENERGY_SERIES.map((s) => [s.id, s.label])
+  );
+  const matchedItems: UtilityEnergyMatchedItem[] = [];
+
+  for (const exp of expanded) {
+    if (getYearKey(exp.date) !== year) continue;
+    const seriesId = classifyUtilityEnergyExpense(exp);
+    if (!seriesId) continue;
+
+    const monthNum = Number(exp.date.slice(5, 7));
+    if (!Number.isFinite(monthNum) || monthNum < 1 || monthNum > 12) continue;
+
+    const bucket = months[monthNum - 1];
+    const amt = roundCents(Number(exp.amount) || 0);
+    bucket.bySeries[seriesId] = roundCents(bucket.bySeries[seriesId] + amt);
+    bucket.countsBySeries[seriesId] += 1;
+    bucket.count += 1;
+    bucket.hasActivity = true;
+
+    matchedItems.push({
+      expense: exp,
+      seriesId,
+      seriesLabel: seriesLabelMap.get(seriesId) || seriesId,
+    });
+  }
+
+  let grandTotal = 0;
+  let homeTotal = 0;
+  let vehicleTotal = 0;
+  let activeMonthCount = 0;
+
+  for (const m of months) {
+    m.homeTotal = roundCents(
+      m.bySeries.water + m.bySeries.electricity + m.bySeries.gas
+    );
+    m.vehicleTotal = roundCents(m.bySeries.fuel + m.bySeries.ev_charging);
+    m.total = roundCents(m.homeTotal + m.vehicleTotal);
+    grandTotal = roundCents(grandTotal + m.total);
+    homeTotal = roundCents(homeTotal + m.homeTotal);
+    vehicleTotal = roundCents(vehicleTotal + m.vehicleTotal);
+    if (m.hasActivity) activeMonthCount += 1;
+  }
+
+  const series: UtilityEnergySeriesSummary[] = UTILITY_ENERGY_SERIES.map((meta) => {
+    let total = 0;
+    let count = 0;
+    let seriesActiveMonths = 0;
+    let maxAmount = 0;
+    let maxMonth: string | null = null;
+
+    for (const m of months) {
+      const val = m.bySeries[meta.id];
+      const cnt = m.countsBySeries[meta.id];
+      total = roundCents(total + val);
+      count += cnt;
+      if (cnt > 0) {
+        seriesActiveMonths += 1;
+      }
+      if (val > maxAmount) {
+        maxAmount = val;
+        maxMonth = m.month;
+      }
+    }
+
+    return {
+      ...meta,
+      total,
+      count,
+      activeMonthCount: seriesActiveMonths,
+      avgMonthly:
+        seriesActiveMonths > 0 ? roundCents(total / seriesActiveMonths) : 0,
+      maxMonth,
+      maxAmount: roundCents(maxAmount),
+    };
+  });
+
+  matchedItems.sort((a, b) => b.expense.date.localeCompare(a.expense.date));
+
+  return {
+    year,
+    series,
+    months,
+    grandTotal,
+    homeTotal,
+    vehicleTotal,
+    activeMonthCount,
+    avgMonthlyTotal:
+      activeMonthCount > 0 ? roundCents(grandTotal / activeMonthCount) : 0,
+    matchedItems,
+  };
+}
+
 function roundCents(val: number): number {
   return Math.round((val + Number.EPSILON) * 100) / 100;
 }

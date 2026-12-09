@@ -9,12 +9,19 @@ import {
   PieChart,
   Settings,
   Sun,
+  TrendingUp,
   Users,
   X,
 } from 'lucide-react';
 import type { HouseholdSettings, PartnerId } from '../types/ledger';
 
-export type NavTab = 'overview' | 'ledger' | 'annual' | 'budgets' | 'settings';
+export type NavTab =
+  | 'overview'
+  | 'ledger'
+  | 'annual'
+  | 'utilities'
+  | 'budgets'
+  | 'settings';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -36,6 +43,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard
   { id: 'overview', label: '月度总览', icon: LayoutDashboard },
   { id: 'ledger', label: '收支明细', icon: BookOpenText },
   { id: 'annual', label: '年度图表', icon: BarChart3 },
+  { id: 'utilities', label: '水电与能源', icon: TrendingUp },
   { id: 'budgets', label: '预算与账户', icon: PieChart },
   { id: 'settings', label: '共居设置', icon: Settings },
 ];
