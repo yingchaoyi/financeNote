@@ -2146,55 +2146,170 @@ export const UTILITY_ENERGY_SERIES: UtilityEnergySeriesMeta[] = [
   },
 ];
 
-const EV_CHARGING_EXCLUDE_RE = /充电宝|充电线|充电头|充电器|移动电源|无线充/i;
-const EV_CHARGING_RE =
-  /充电|超充|快充|慢充|换电|电桩|特来电|星星充电|小桔充电|开迈斯/i;
-const FUEL_RE = /加油|油费|汽油|柴油|中石化|中石油|壳牌|道达尔|92号|95号|98号|加满油/i;
-const GAS_RE = /燃气|煤气|天然气|燃费|气费/i;
-const WATER_RE = /水费|自来水|水务|水表|交水|缴水/i;
-const ELECTRICITY_RE = /电费|国网|供电|电网|电表|交电|缴电/i;
+const STRICT_FIXED_SUBCATEGORY_MAP: Record<string, UtilityEnergySeriesId> = {
+  水费: 'water',
+  电费: 'electricity',
+  燃气费: 'gas',
+  燃气: 'gas',
+  加油: 'fuel',
+  加油费: 'fuel',
+  充电: 'ev_charging',
+  充电费: 'ev_charging',
+};
 
 /**
- * Classifies an expense (or expanded split item) into one of the 5 tracked
- * utility & vehicle energy series: 水费 / 电费 / 燃气 / 加油 / 充电.
- * Priority checks subcategory first, then title, and avoids false positives
- * such as 充电宝, 矿泉水, 水果, 小家电, or 电影.
+ * Strictly classifies an expense (or expanded merged split item) ONLY when:
+ * 1) It belongs to「固定及周期性支出」(statGroup === 'fixed'), AND
+ * 2) Its subCategory is strictly one of the 5 tracked subcategories:
+ *    水费 / 电费 / 燃气费(燃气) / 加油(加油费) / 充电(充电费).
+ * Title keywords are never used, preventing false matches such as 接线板 or 充电宝.
  */
 export function classifyUtilityEnergyExpense(
-  exp: Pick<ExpenseRecord, 'title' | 'subCategory'>
+  exp: Pick<
+    ExpenseRecord,
+    'majorCategory' | 'majorCategoryId' | 'majorCategoryLabel' | 'subCategory'
+  >,
+  settings?: Partial<HouseholdSettings>
 ): UtilityEnergySeriesId | null {
+  const resolved = resolveExpenseMajorCategoryMeta(exp, settings);
+  if (resolved.statGroup !== 'fixed') {
+    return null;
+  }
   const sub = (exp.subCategory || '').trim();
-  const title = (exp.title || '').trim();
+  return STRICT_FIXED_SUBCATEGORY_MAP[sub] || null;
+}
 
-  // 1. Subcategory exact/keyword priority (EV charging before electricity)
-  if (sub) {
-    if (!EV_CHARGING_EXCLUDE_RE.test(sub) && EV_CHARGING_RE.test(sub)) {
-      return 'ev_charging';
-    }
-    if (FUEL_RE.test(sub)) return 'fuel';
-    if (GAS_RE.test(sub)) return 'gas';
-    if (WATER_RE.test(sub)) return 'water';
-    if (ELECTRICITY_RE.test(sub)) return 'electricity';
+const MONTH_KEY_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
+
+export function shiftMonthKey(monthKey: string, deltaMonths: number): string {
+  const match = MONTH_KEY_RE.exec(monthKey.trim());
+  if (!match) return monthKey;
+  const totalMonths =
+    Number(match[1]) * 12 + (Number(match[2]) - 1) + deltaMonths;
+  const nextYear = Math.floor(totalMonths / 12);
+  const nextMonth = ((totalMonths % 12) + 12) % 12 + 1;
+  return `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}`;
+}
+
+export function listMonthsInRange(
+  startMonth: string,
+  endMonth: string,
+  maxMonths = 60
+): string[] {
+  const startOk = MONTH_KEY_RE.test(startMonth.trim());
+  const endOk = MONTH_KEY_RE.test(endMonth.trim());
+  if (!startOk || !endOk) return [];
+
+  let from = startMonth.trim();
+  let to = endMonth.trim();
+  if (from > to) {
+    [from, to] = [to, from];
   }
 
-  // 2. Title keyword fallback
-  if (title) {
-    if (!EV_CHARGING_EXCLUDE_RE.test(title) && EV_CHARGING_RE.test(title)) {
-      return 'ev_charging';
+  const months: string[] = [];
+  let cursor = from;
+  while (cursor <= to && months.length < maxMonths) {
+    months.push(cursor);
+    if (cursor === to) break;
+    cursor = shiftMonthKey(cursor, 1);
+  }
+  return months;
+}
+
+export interface UtilityMonthRange {
+  startMonth: string;
+  endMonth: string;
+}
+
+export function getSelectableUtilityMonths(
+  expenses: ExpenseRecord[],
+  incomes: IncomeRecord[],
+  referenceMonth?: string
+): string[] {
+  const nowMonth =
+    referenceMonth && MONTH_KEY_RE.test(referenceMonth)
+      ? referenceMonth
+      : new Date().toISOString().slice(0, 7);
+  const currentYear = Number(nowMonth.slice(0, 4));
+  let minYear = currentYear - 1;
+  let maxYear = currentYear + 1;
+
+  for (const e of expenses) {
+    const y = Number(e.date?.slice(0, 4));
+    if (Number.isFinite(y) && y >= 2000 && y <= 2100) {
+      if (y < minYear) minYear = y;
+      if (y > maxYear) maxYear = y;
     }
-    if (FUEL_RE.test(title)) return 'fuel';
-    if (GAS_RE.test(title)) return 'gas';
-    if (WATER_RE.test(title)) return 'water';
-    if (ELECTRICITY_RE.test(title)) return 'electricity';
+  }
+  for (const inc of incomes) {
+    const y = Number(inc.date?.slice(0, 4));
+    if (Number.isFinite(y) && y >= 2000 && y <= 2100) {
+      if (y < minYear) minYear = y;
+      if (y > maxYear) maxYear = y;
+    }
   }
 
-  return null;
+  return listMonthsInRange(`${minYear}-01`, `${maxYear}-12`, 180);
+}
+
+export function getDefaultUtilityMonthRange(
+  expenses: ExpenseRecord[],
+  settings?: Partial<HouseholdSettings>,
+  referenceMonth?: string
+): UtilityMonthRange {
+  const nowMonth =
+    referenceMonth && MONTH_KEY_RE.test(referenceMonth)
+      ? referenceMonth
+      : new Date().toISOString().slice(0, 7);
+
+  const expanded = expandExpensesForStats(expenses);
+  const matchedMonths: string[] = [];
+  for (const exp of expanded) {
+    if (!classifyUtilityEnergyExpense(exp, settings)) continue;
+    const mk = getMonthKey(exp.date);
+    if (MONTH_KEY_RE.test(mk)) matchedMonths.push(mk);
+  }
+
+  if (matchedMonths.length > 0) {
+    matchedMonths.sort();
+    const earliest = matchedMonths[0];
+    const latest = matchedMonths[matchedMonths.length - 1];
+    const span = listMonthsInRange(earliest, latest);
+    if (span.length >= 2 && span.length <= 12) {
+      return { startMonth: earliest, endMonth: latest };
+    }
+    if (span.length > 12) {
+      return {
+        startMonth: shiftMonthKey(latest, -11),
+        endMonth: latest,
+      };
+    }
+    // Single active month: display 6-month window ending on that month for readable trend context
+    return {
+      startMonth: shiftMonthKey(latest, -5),
+      endMonth: latest,
+    };
+  }
+
+  // Fallback when no matched utility bills exist yet
+  const allExpenseMonths = expenses
+    .map((e) => getMonthKey(e.date))
+    .filter((m) => MONTH_KEY_RE.test(m))
+    .sort();
+  const endMonth =
+    allExpenseMonths.length > 0
+      ? allExpenseMonths[allExpenseMonths.length - 1]
+      : nowMonth;
+  return {
+    startMonth: shiftMonthKey(endMonth, -5),
+    endMonth,
+  };
 }
 
 export interface UtilityEnergyMonthPoint {
   month: string; // YYYY-MM
-  monthIndex: number; // 0..11
-  label: string; // 1月..12月
+  monthIndex: number; // 0..N-1 in selected range
+  label: string; // e.g. '7月' (same year) or '26/07' (cross-year)
   bySeries: Record<UtilityEnergySeriesId, number>;
   countsBySeries: Record<UtilityEnergySeriesId, number>;
   homeTotal: number;
@@ -2220,7 +2335,11 @@ export interface UtilityEnergyMatchedItem {
 }
 
 export interface UtilityEnergyMonthlySummary {
-  year: string;
+  startMonth: string;
+  endMonth: string;
+  monthCount: number;
+  spansMultipleYears: boolean;
+  periodLabel: string;
   series: UtilityEnergySeriesSummary[];
   months: UtilityEnergyMonthPoint[];
   grandTotal: number;
@@ -2233,15 +2352,45 @@ export interface UtilityEnergyMonthlySummary {
 
 export function calculateUtilityEnergyMonthlySummary(
   expenses: ExpenseRecord[],
-  year: string
+  periodOrYear: string | UtilityMonthRange,
+  settings?: Partial<HouseholdSettings>
 ): UtilityEnergyMonthlySummary {
-  const expanded = expandExpensesForStats(expenses);
-  const months: UtilityEnergyMonthPoint[] = Array.from({ length: 12 }, (_, idx) => {
-    const mm = String(idx + 1).padStart(2, '0');
+  const rawStart =
+    typeof periodOrYear === 'string'
+      ? `${periodOrYear}-01`
+      : periodOrYear.startMonth;
+  const rawEnd =
+    typeof periodOrYear === 'string'
+      ? `${periodOrYear}-12`
+      : periodOrYear.endMonth;
+
+  const monthKeys = listMonthsInRange(rawStart, rawEnd);
+  const startMonth = monthKeys[0] || rawStart;
+  const endMonth = monthKeys[monthKeys.length - 1] || rawEnd;
+  const spansMultipleYears =
+    startMonth.slice(0, 4) !== endMonth.slice(0, 4);
+
+  const isFullSingleYear =
+    !spansMultipleYears &&
+    startMonth.endsWith('-01') &&
+    endMonth.endsWith('-12') &&
+    monthKeys.length === 12;
+
+  const periodLabel = isFullSingleYear
+    ? `${startMonth.slice(0, 4)} 年全年`
+    : startMonth === endMonth
+      ? startMonth
+      : `${startMonth} 至 ${endMonth}`;
+
+  const months: UtilityEnergyMonthPoint[] = monthKeys.map((mk, idx) => {
+    const mmNum = Number(mk.slice(5, 7));
+    const label = spansMultipleYears
+      ? `${mk.slice(2, 4)}/${mk.slice(5, 7)}`
+      : `${mmNum}月`;
     return {
-      month: `${year}-${mm}`,
+      month: mk,
       monthIndex: idx,
-      label: `${idx + 1}月`,
+      label,
       bySeries: {
         water: 0,
         electricity: 0,
@@ -2264,20 +2413,23 @@ export function calculateUtilityEnergyMonthlySummary(
     };
   });
 
+  const monthBucketMap = new Map<string, UtilityEnergyMonthPoint>(
+    months.map((m) => [m.month, m])
+  );
   const seriesLabelMap = new Map<UtilityEnergySeriesId, string>(
     UTILITY_ENERGY_SERIES.map((s) => [s.id, s.label])
   );
   const matchedItems: UtilityEnergyMatchedItem[] = [];
 
+  const expanded = expandExpensesForStats(expenses);
   for (const exp of expanded) {
-    if (getYearKey(exp.date) !== year) continue;
-    const seriesId = classifyUtilityEnergyExpense(exp);
+    const mk = getMonthKey(exp.date);
+    const bucket = monthBucketMap.get(mk);
+    if (!bucket) continue;
+
+    const seriesId = classifyUtilityEnergyExpense(exp, settings);
     if (!seriesId) continue;
 
-    const monthNum = Number(exp.date.slice(5, 7));
-    if (!Number.isFinite(monthNum) || monthNum < 1 || monthNum > 12) continue;
-
-    const bucket = months[monthNum - 1];
     const amt = roundCents(Number(exp.amount) || 0);
     bucket.bySeries[seriesId] = roundCents(bucket.bySeries[seriesId] + amt);
     bucket.countsBySeries[seriesId] += 1;
@@ -2344,7 +2496,11 @@ export function calculateUtilityEnergyMonthlySummary(
   matchedItems.sort((a, b) => b.expense.date.localeCompare(a.expense.date));
 
   return {
-    year,
+    startMonth,
+    endMonth,
+    monthCount: months.length,
+    spansMultipleYears,
+    periodLabel,
     series,
     months,
     grandTotal,

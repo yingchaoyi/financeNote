@@ -20,6 +20,7 @@ import {
   formatGiftCsvTitle,
   generateExpensesCsv,
   getAccountTypeMeta,
+  getDefaultUtilityMonthRange,
   getEffectiveCategories,
   getEffectivePurchaseSources,
   getEffectiveStatDimensions,
@@ -33,6 +34,7 @@ import {
   getWeekRange,
   isCustomPeriodKey,
   isGiftSplitItem,
+  listMonthsInRange,
   matchesAnySearchTerm,
   matchesMultiSource,
   matchesPeriodFilter,
@@ -43,6 +45,7 @@ import {
   resolveExpensePayer,
   resolveStatDimensionMeta,
   shiftIsoDate,
+  shiftMonthKey,
   type LedgerFilterCriteria,
 } from './finance';
 import type {
@@ -1350,181 +1353,231 @@ test('merged order 0-yuan gift split items preserve price consistency, zero-impa
   assert.equal(preservedGift.amount, 0);
 });
 
-test('classifyUtilityEnergyExpense accurately categorizes 水电燃气加油充电 and avoids false positives', () => {
-  // Exact subcategory matches
+test('classifyUtilityEnergyExpense strictly allows only 固定及周期性支出 + 5 exact subcategories', () => {
+  // Valid: majorCategory === 'fixed' with exact 5 subcategories
   assert.equal(
-    classifyUtilityEnergyExpense({ title: '8月账单', subCategory: '水费' }),
+    classifyUtilityEnergyExpense({ majorCategory: 'fixed', subCategory: '水费' }),
     'water'
   );
   assert.equal(
-    classifyUtilityEnergyExpense({ title: '8月账单', subCategory: '电费' }),
+    classifyUtilityEnergyExpense({ majorCategory: 'fixed', subCategory: '电费' }),
     'electricity'
   );
   assert.equal(
-    classifyUtilityEnergyExpense({ title: '8月账单', subCategory: '燃气费' }),
+    classifyUtilityEnergyExpense({ majorCategory: 'fixed', subCategory: '燃气费' }),
     'gas'
   );
   assert.equal(
-    classifyUtilityEnergyExpense({ title: '周末出行', subCategory: '汽车加油' }),
+    classifyUtilityEnergyExpense({ majorCategory: 'fixed', subCategory: '加油' }),
     'fuel'
   );
   assert.equal(
-    classifyUtilityEnergyExpense({ title: '电车补能', subCategory: '电车充电' }),
+    classifyUtilityEnergyExpense({ majorCategory: 'fixed', subCategory: '充电' }),
     'ev_charging'
   );
 
-  // Title keyword fallbacks under general subcategories (e.g., 交通出行 / 固定周期)
+  // Excluded: power strips / daily shopping / durables even if title mentions 充电 or 电
   assert.equal(
-    classifyUtilityEnergyExpense({ title: '中石化加满95号汽油', subCategory: '交通出行' }),
-    'fuel'
-  );
-  assert.equal(
-    classifyUtilityEnergyExpense({ title: '特来电快充桩充电', subCategory: '交通出行' }),
-    'ev_charging'
-  );
-  assert.equal(
-    classifyUtilityEnergyExpense({ title: '国网缴电费', subCategory: '其他固定' }),
-    'electricity'
-  );
-  assert.equal(
-    classifyUtilityEnergyExpense({ title: '北京天然气账单', subCategory: '其他固定' }),
-    'gas'
-  );
-  assert.equal(
-    classifyUtilityEnergyExpense({ title: '自来水公司水务费', subCategory: '其他固定' }),
-    'water'
-  );
-
-  // False-positive protection
-  assert.equal(
-    classifyUtilityEnergyExpense({ title: '农夫山泉矿泉水', subCategory: '饮品零食' }),
+    classifyUtilityEnergyExpense({
+      majorCategory: 'durable',
+      subCategory: '小家电',
+    }),
     null
   );
   assert.equal(
-    classifyUtilityEnergyExpense({ title: '山姆车厘子水果', subCategory: '买菜生鲜' }),
+    classifyUtilityEnergyExpense({
+      majorCategory: 'daily',
+      subCategory: '充电',
+    }),
     null
   );
   assert.equal(
-    classifyUtilityEnergyExpense({ title: '小米20000mAh充电宝', subCategory: '数码电器' }),
+    classifyUtilityEnergyExpense({
+      majorCategory: 'daily',
+      subCategory: '加油',
+    }),
+    null
+  );
+  // Excluded: fixed category with other subcategories (e.g., 房租, 物业管理费, 其他固定账单)
+  assert.equal(
+    classifyUtilityEnergyExpense({
+      majorCategory: 'fixed',
+      subCategory: '其他固定账单',
+    }),
     null
   );
   assert.equal(
-    classifyUtilityEnergyExpense({ title: '苹果快充充电头+数据线', subCategory: '数码电器' }),
-    null
-  );
-  assert.equal(
-    classifyUtilityEnergyExpense({ title: '周末看电影', subCategory: '娱乐社交' }),
+    classifyUtilityEnergyExpense({
+      majorCategory: 'fixed',
+      subCategory: '房租',
+    }),
     null
   );
 });
 
-test('calculateUtilityEnergyMonthlySummary aggregates 12 months including merged order split items', () => {
+test('calculateUtilityEnergyMonthlySummary supports cross-year custom month ranges (2026-07 to 2027-01) and excludes non-fixed items', () => {
+  assert.equal(shiftMonthKey('2027-01', -6), '2026-07');
+  assert.equal(shiftMonthKey('2026-12', 1), '2027-01');
+  assert.deepEqual(listMonthsInRange('2026-07', '2027-01'), [
+    '2026-07',
+    '2026-08',
+    '2026-09',
+    '2026-10',
+    '2026-11',
+    '2026-12',
+    '2027-01',
+  ]);
+  // Reversed inputs normalize automatically
+  assert.deepEqual(listMonthsInRange('2027-01', '2026-11'), [
+    '2026-11',
+    '2026-12',
+    '2027-01',
+  ]);
+
   const expenses: ExpenseRecord[] = [
+    // Outside range (2026-06)
     makeExpense({
-      id: 'u-1',
-      date: '2026-01-10',
-      title: '1月自来水费',
+      id: 'u-jun',
+      date: '2026-06-15',
+      title: '6月电费',
+      majorCategory: 'fixed',
+      subCategory: '电费',
+      amount: 199,
+    }),
+    // Inside range: 2026-07
+    makeExpense({
+      id: 'u-jul-water',
+      date: '2026-07-10',
+      title: '7月水费',
       majorCategory: 'fixed',
       subCategory: '水费',
       amount: 58.4,
     }),
     makeExpense({
-      id: 'u-2',
-      date: '2026-01-12',
-      title: '国网1月电费',
+      id: 'u-jul-fuel',
+      date: '2026-07-18',
+      title: '7月加油',
       majorCategory: 'fixed',
-      subCategory: '电费',
-      amount: 210.6,
-    }),
-    makeExpense({
-      id: 'u-3',
-      date: '2026-01-15',
-      title: '中石化95号加油',
-      majorCategory: 'daily',
-      subCategory: '交通出行',
+      subCategory: '加油',
       amount: 380,
     }),
+    // Inside range: 2026-08 merged order with split items (fixed utilities + daily noise item)
     makeExpense({
-      id: 'u-4',
+      id: 'u-aug-merged',
       date: '2026-08-05',
-      title: '8月物业与水电燃气合单',
+      title: '8月综合账单合单',
       majorCategory: 'fixed',
       subCategory: '合单汇总',
-      amount: 590,
+      amount: 649,
       isMerged: true,
       splitItems: [
         { id: 'sp-1', title: '8月水费', majorCategory: 'fixed', subCategory: '水费', amount: 72.5 },
-        { id: 'sp-2', title: '8月空调电费', majorCategory: 'fixed', subCategory: '电费', amount: 465.5 },
+        { id: 'sp-2', title: '8月电费', majorCategory: 'fixed', subCategory: '电费', amount: 465.5 },
         { id: 'sp-3', title: '8月燃气费', majorCategory: 'fixed', subCategory: '燃气费', amount: 52 },
+        { id: 'sp-4', title: '公牛快充接线板', majorCategory: 'durable', subCategory: '小家电', amount: 59 },
       ],
     }),
+    // False-positive trap: power strip under daily/durable mentioning 充电 in title
     makeExpense({
-      id: 'u-5',
-      date: '2026-08-19',
-      title: '星星充电快充',
+      id: 'u-strip-1',
+      date: '2026-11-11',
+      title: '公牛USB充电接线板',
+      majorCategory: 'durable',
+      subCategory: '小家电',
+      amount: 79,
+    }),
+    makeExpense({
+      id: 'u-strip-2',
+      date: '2026-11-12',
+      title: '桌面多孔充电接线板',
       majorCategory: 'daily',
-      subCategory: '交通出行',
+      subCategory: '其他日常',
+      amount: 49,
+    }),
+    // Inside range: 2026-12 fixed EV charging
+    makeExpense({
+      id: 'u-dec-ev',
+      date: '2026-12-19',
+      title: '地库电桩充电',
+      majorCategory: 'fixed',
+      subCategory: '充电',
       amount: 96.8,
     }),
-    // Noise & different year (must be excluded)
+    // Inside range: 2027-01 cross-year utility bills
     makeExpense({
-      id: 'u-noise',
-      date: '2026-08-20',
-      title: '充电宝',
-      majorCategory: 'daily',
-      subCategory: '日用百货',
-      amount: 129,
-    }),
-    makeExpense({
-      id: 'u-2025',
-      date: '2025-12-10',
-      title: '去年电费',
+      id: 'u-jan27-elec',
+      date: '2027-01-08',
+      title: '27年1月电费',
       majorCategory: 'fixed',
       subCategory: '电费',
-      amount: 300,
+      amount: 245,
+    }),
+    makeExpense({
+      id: 'u-jan27-gas',
+      date: '2027-01-10',
+      title: '27年1月供暖燃气费',
+      majorCategory: 'fixed',
+      subCategory: '燃气费',
+      amount: 168.5,
     }),
   ];
 
-  const summary = calculateUtilityEnergyMonthlySummary(expenses, '2026');
-  assert.equal(summary.year, '2026');
-  assert.equal(summary.activeMonthCount, 2);
-  assert.equal(summary.matchedItems.length, 7);
+  // Default range spans across 2026-06..2027-01 (8 months <= 12)
+  const defaultRange = getDefaultUtilityMonthRange(expenses);
+  assert.deepEqual(defaultRange, { startMonth: '2026-06', endMonth: '2027-01' });
 
-  // January
-  const jan = summary.months[0];
-  assert.equal(jan.month, '2026-01');
-  assert.equal(jan.bySeries.water, 58.4);
-  assert.equal(jan.bySeries.electricity, 210.6);
-  assert.equal(jan.bySeries.fuel, 380);
-  assert.equal(jan.homeTotal, 269);
-  assert.equal(jan.vehicleTotal, 380);
-  assert.equal(jan.total, 649);
+  // Custom cross-year period: 2026-07 to 2027-01
+  const summary = calculateUtilityEnergyMonthlySummary(expenses, {
+    startMonth: '2026-07',
+    endMonth: '2027-01',
+  });
 
-  // August (includes expanded merged split items + EV charging, excludes 充电宝)
-  const aug = summary.months[7];
+  assert.equal(summary.startMonth, '2026-07');
+  assert.equal(summary.endMonth, '2027-01');
+  assert.equal(summary.monthCount, 7);
+  assert.equal(summary.spansMultipleYears, true);
+  assert.equal(summary.periodLabel, '2026-07 至 2027-01');
+  assert.equal(summary.months[0].label, '26/07');
+  assert.equal(summary.months[6].label, '27/01');
+
+  // Verify the two power strips & the June bill were strictly excluded
+  assert.equal(summary.matchedItems.length, 8);
+  assert.ok(
+    summary.matchedItems.every((item) => !item.expense.title.includes('接线板'))
+  );
+
+  // Check July 2026, Aug 2026, Dec 2026, Jan 2027 buckets
+  const jul = summary.months[0];
+  assert.equal(jul.month, '2026-07');
+  assert.equal(jul.bySeries.water, 58.4);
+  assert.equal(jul.bySeries.fuel, 380);
+  assert.equal(jul.total, 438.4);
+
+  const aug = summary.months[1];
   assert.equal(aug.month, '2026-08');
   assert.equal(aug.bySeries.water, 72.5);
   assert.equal(aug.bySeries.electricity, 465.5);
   assert.equal(aug.bySeries.gas, 52);
-  assert.equal(aug.bySeries.ev_charging, 96.8);
-  assert.equal(aug.homeTotal, 590);
-  assert.equal(aug.vehicleTotal, 96.8);
-  assert.equal(aug.total, 686.8);
+  assert.equal(aug.total, 590);
 
-  // Totals & series peaks
-  assert.equal(summary.homeTotal, 859);
+  const dec = summary.months[5];
+  assert.equal(dec.month, '2026-12');
+  assert.equal(dec.bySeries.ev_charging, 96.8);
+  assert.equal(dec.total, 96.8);
+
+  const jan27 = summary.months[6];
+  assert.equal(jan27.month, '2027-01');
+  assert.equal(jan27.bySeries.electricity, 245);
+  assert.equal(jan27.bySeries.gas, 168.5);
+  assert.equal(jan27.total, 413.5);
+
+  // Totals across 2026-07..2027-01
+  assert.equal(summary.homeTotal, 1061.9);
   assert.equal(summary.vehicleTotal, 476.8);
-  assert.equal(summary.grandTotal, 1335.8);
-  assert.equal(summary.avgMonthlyTotal, 667.9);
-
-  const elecSeries = summary.series.find((s) => s.id === 'electricity');
-  assert.ok(elecSeries);
-  assert.equal(elecSeries.total, 676.1);
-  assert.equal(elecSeries.activeMonthCount, 2);
-  assert.equal(elecSeries.avgMonthly, 338.05);
-  assert.equal(elecSeries.maxMonth, '2026-08');
-  assert.equal(elecSeries.maxAmount, 465.5);
+  assert.equal(summary.grandTotal, 1538.7);
+  assert.equal(summary.activeMonthCount, 4);
 });
+
 
 
 
