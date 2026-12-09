@@ -352,18 +352,47 @@ export function resolveExpenseMajorCategoryMeta(
   };
 }
 
+export function isGiftSplitItem(item: Pick<SplitExpenseItem, 'amount'>): boolean {
+  const num = Number(item.amount);
+  return Number.isFinite(num) && Math.abs(num) < 0.005;
+}
+
+export function formatGiftCsvTitle(title: string): string {
+  const clean = title.trim();
+  if (/^(?:【赠品?】|\[赠品?\]|赠品[\s：:·-])/.test(clean) || clean.includes('赠品')) {
+    return clean;
+  }
+  return `【赠品】${clean}`;
+}
+
 export function getMergedSplitSummary(
   exp: Pick<ExpenseRecord, 'amount' | 'isMerged' | 'splitItems'>
-): { splitCount: number; splitSum: number; remaining: number } {
+): {
+  splitCount: number;
+  giftCount: number;
+  splitSum: number;
+  remaining: number;
+  isBalanced: boolean;
+} {
   const items = Array.isArray(exp.splitItems) ? exp.splitItems : [];
-  const splitSum = roundCents(
-    items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
-  );
+  let giftCount = 0;
+  let sum = 0;
+  for (const item of items) {
+    const amt = Number(item.amount) || 0;
+    sum += amt;
+    if (isGiftSplitItem(item)) {
+      giftCount += 1;
+    }
+  }
+  const splitSum = roundCents(sum);
   const remaining = roundCents((Number(exp.amount) || 0) - splitSum);
+  const isBalanced = items.length > 0 && Math.abs(remaining) < 0.01;
   return {
     splitCount: items.length,
+    giftCount,
     splitSum,
     remaining,
+    isBalanced,
   };
 }
 
@@ -1558,12 +1587,15 @@ export function generateExpensesCsv(
 
     if (e.isMerged) {
       const splitItems = Array.isArray(e.splitItems) ? e.splitItems : [];
+      const giftCount = splitItems.filter((item) => isGiftSplitItem(item)).length;
       rows.push([
         '📦',
         e.date,
         getWeekdayLabel(e.date),
         e.title,
-        `📦 合单 (${splitItems.length} 笔明细)`,
+        giftCount > 0
+          ? `📦 合单 (${splitItems.length} 笔明细，含 ${giftCount} 赠品)`
+          : `📦 合单 (${splitItems.length} 笔明细)`,
         '合单汇总',
         e.amount.toFixed(2),
         getPurchaseSourceLabel(e.purchaseSource),
@@ -1578,6 +1610,7 @@ export function generateExpensesCsv(
       ]);
 
       for (const item of splitItems) {
+        const isGift = isGiftSplitItem(item);
         const childIcon = getExpenseIcon(
           {
             majorCategory: item.majorCategory,
@@ -1595,11 +1628,12 @@ export function generateExpensesCsv(
           },
           settings
         );
+        const displayTitle = isGift ? formatGiftCsvTitle(item.title) : item.title;
         rows.push([
-          childIcon,
+          isGift ? '🎁' : childIcon,
           e.date,
           getWeekdayLabel(e.date),
-          `  ↳ ${item.title}`,
+          `  ↳ ${displayTitle}`,
           `${childMajor.icon} ${childMajor.shortLabel}`,
           `${childIcon} ${item.subCategory}`,
           item.amount.toFixed(2),

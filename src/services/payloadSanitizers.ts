@@ -309,7 +309,7 @@ export function sanitizeSplitItems(raw: unknown): SplitExpenseItem[] {
     if (!title || !subCategory) continue;
 
     const numAmount = Number(item.amount);
-    if (!Number.isFinite(numAmount) || numAmount <= 0 || numAmount > 100_000_000) {
+    if (!Number.isFinite(numAmount) || numAmount < 0 || numAmount > 100_000_000) {
       continue;
     }
     const amount = Math.round((numAmount + Number.EPSILON) * 100) / 100;

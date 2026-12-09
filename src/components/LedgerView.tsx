@@ -1,10 +1,13 @@
 import { Fragment, useMemo, useState, type MouseEvent } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Gift,
   Layers,
   Lock,
   Pencil,
@@ -30,6 +33,7 @@ import {
   getMergedSplitSummary,
   getPayerLabel,
   getPurchaseSourceLabel,
+  isGiftSplitItem,
   matchesMultiSource,
   matchesSplitItemFilters,
   parseSearchTerms,
@@ -1029,22 +1033,35 @@ export function LedgerView({
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-medium hover:bg-indigo-100 dark:hover:bg-indigo-900/60"
                               >
                                 <Layers className="w-3 h-3" />
-                                <span>合单 · {splitItems.length} 笔明细</span>
+                                <span>
+                                  合单 · {splitItems.length} 笔明细
+                                  {splitStats && splitStats.giftCount > 0
+                                    ? `（含 ${splitStats.giftCount} 赠品）`
+                                    : ''}
+                                </span>
                               </button>
                               {splitStats && splitItems.length === 0 && (
                                 <span className="text-amber-700 dark:text-amber-400">
                                   点击展开添加拆分明细
                                 </span>
                               )}
-                              {splitStats &&
-                                splitItems.length > 0 &&
-                                Math.abs(splitStats.remaining) >= 0.01 && (
-                                  <span className="font-mono-num text-amber-700 dark:text-amber-400">
-                                    {splitStats.remaining > 0
-                                      ? `未分配 ${formatCurrency(splitStats.remaining)}`
-                                      : `超出 ${formatCurrency(Math.abs(splitStats.remaining))}`}
+                              {splitStats && splitItems.length > 0 && (
+                                splitStats.isBalanced ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>价格一致</span>
                                   </span>
-                                )}
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 font-mono-num text-amber-700 dark:text-amber-400">
+                                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                                    <span>
+                                      {splitStats.remaining > 0
+                                        ? `未分配 ${formatCurrency(splitStats.remaining)}`
+                                        : `超出 ${formatCurrency(Math.abs(splitStats.remaining))}`}
+                                    </span>
+                                  </span>
+                                )
+                              )}
                               {exp.purchaseSource && (
                                 <span className="text-slate-500 dark:text-slate-400">
                                   · 来源：{sourceLabel}
@@ -1264,6 +1281,7 @@ export function LedgerView({
                                 <>
                                   <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
                                     {splitItems.map((item) => {
+                                      const isGift = isGiftSplitItem(item);
                                       const itemMeta = resolveExpenseMajorCategoryMeta(
                                         {
                                           majorCategory: item.majorCategory,
@@ -1278,10 +1296,19 @@ export function LedgerView({
                                           className="py-2 flex items-center justify-between gap-4 text-xs"
                                         >
                                           <div className="min-w-0">
-                                            <div className="font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                                            <div className="font-medium text-slate-800 dark:text-slate-200 flex flex-wrap items-center gap-1.5">
                                               <span className="text-indigo-500 dark:text-indigo-400">
                                                 ↳
                                               </span>
+                                              {isGift && (
+                                                <span
+                                                  data-testid="split-gift-badge"
+                                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                                                >
+                                                  <Gift className="w-2.5 h-2.5" />
+                                                  <span>赠品</span>
+                                                </span>
+                                              )}
                                               <span>{item.title}</span>
                                             </div>
                                             <div className="text-slate-500 dark:text-slate-400 mt-0.5 pl-4 flex flex-wrap items-center gap-x-1.5">
@@ -1313,7 +1340,13 @@ export function LedgerView({
                                           </div>
 
                                           <div className="flex items-center gap-3 shrink-0">
-                                            <span className="font-mono-num font-semibold text-slate-900 dark:text-slate-100">
+                                            <span
+                                              className={`font-mono-num font-semibold ${
+                                                isGift
+                                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                                  : 'text-slate-900 dark:text-slate-100'
+                                              }`}
+                                            >
                                               {formatCurrency(item.amount)}
                                             </span>
                                             <div className="inline-flex items-center gap-1">
@@ -1343,17 +1376,45 @@ export function LedgerView({
                                       );
                                     })}
                                   </div>
-                                  <div className="pt-1 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                                    <span>
-                                      明细小计{' '}
-                                      <strong className="font-mono-num text-slate-800 dark:text-slate-200">
-                                        {formatCurrency(splitStats?.splitSum || 0)}
-                                      </strong>{' '}
-                                      / 合单总额{' '}
-                                      <span className="font-mono-num">
-                                        {formatCurrency(exp.amount)}
+                                  <div className="pt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                                      <span>
+                                        明细小计{' '}
+                                        <strong className="font-mono-num text-slate-800 dark:text-slate-200">
+                                          {formatCurrency(splitStats?.splitSum || 0)}
+                                        </strong>{' '}
+                                        / 合单总额{' '}
+                                        <span className="font-mono-num">
+                                          {formatCurrency(exp.amount)}
+                                        </span>
                                       </span>
-                                    </span>
+                                      {splitStats && splitStats.isBalanced ? (
+                                        <span
+                                          data-testid="merged-price-consistent-badge"
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70"
+                                        >
+                                          <CheckCircle2 className="w-3 h-3" />
+                                          <span>价格一致</span>
+                                        </span>
+                                      ) : splitStats ? (
+                                        <span
+                                          data-testid="merged-price-mismatch-badge"
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium font-mono-num bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
+                                        >
+                                          <AlertTriangle className="w-3 h-3" />
+                                          <span>
+                                            {splitStats.remaining > 0
+                                              ? `未分配 ${formatCurrency(splitStats.remaining)}`
+                                              : `超出 ${formatCurrency(Math.abs(splitStats.remaining))}`}
+                                          </span>
+                                        </span>
+                                      ) : null}
+                                      {splitStats && splitStats.giftCount > 0 && (
+                                        <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                                          含 {splitStats.giftCount} 件赠品 (¥0.00)
+                                        </span>
+                                      )}
+                                    </div>
                                     {lockStatus === 'unlocked' && (
                                       <button
                                         type="button"
@@ -1669,17 +1730,30 @@ export function LedgerView({
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-medium"
                         >
                           <Layers className="w-3 h-3" />
-                          <span>合单 · {splitItems.length} 笔明细</span>
+                          <span>
+                            合单 · {splitItems.length} 笔明细
+                            {splitStats && splitStats.giftCount > 0
+                              ? `（含 ${splitStats.giftCount} 赠品）`
+                              : ''}
+                          </span>
                         </button>
-                        {splitStats &&
-                          splitItems.length > 0 &&
-                          Math.abs(splitStats.remaining) >= 0.01 && (
-                            <span className="font-mono-num text-amber-700 dark:text-amber-400">
-                              {splitStats.remaining > 0
-                                ? `未拆 ${formatCurrency(splitStats.remaining)}`
-                                : `超出 ${formatCurrency(Math.abs(splitStats.remaining))}`}
+                        {splitStats && splitItems.length > 0 && (
+                          splitStats.isBalanced ? (
+                            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>价格一致</span>
                             </span>
-                          )}
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 font-mono-num text-amber-700 dark:text-amber-400">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>
+                                {splitStats.remaining > 0
+                                  ? `未拆 ${formatCurrency(splitStats.remaining)}`
+                                  : `超出 ${formatCurrency(Math.abs(splitStats.remaining))}`}
+                              </span>
+                            </span>
+                          )
+                        )}
                         {exp.purchaseSource && (
                           <span className="text-slate-500 dark:text-slate-400">
                             来源：{sourceLabel}
@@ -1722,60 +1796,117 @@ export function LedgerView({
                           暂无分单明细，点击下方「+ 添明细」即可拆分。
                         </div>
                       ) : (
-                        splitItems.map((item) => {
-                          const itemMeta = resolveExpenseMajorCategoryMeta(
-                            {
-                              majorCategory: item.majorCategory,
-                              majorCategoryId: item.majorCategoryId,
-                              majorCategoryLabel: item.majorCategoryLabel,
-                            },
-                            settings
-                          );
-                          return (
-                            <div
-                              key={item.id}
-                              className="pb-2 last:pb-0 border-b last:border-b-0 border-slate-200/70 dark:border-slate-700/70 flex items-start justify-between gap-2 text-xs"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="font-medium text-slate-800 dark:text-slate-200 break-words">
-                                  ↳ {item.title}
+                        <>
+                          {splitItems.map((item) => {
+                            const isGift = isGiftSplitItem(item);
+                            const itemMeta = resolveExpenseMajorCategoryMeta(
+                              {
+                                majorCategory: item.majorCategory,
+                                majorCategoryId: item.majorCategoryId,
+                                majorCategoryLabel: item.majorCategoryLabel,
+                              },
+                              settings
+                            );
+                            return (
+                              <div
+                                key={item.id}
+                                className="pb-2 border-b border-slate-200/70 dark:border-slate-700/70 flex items-start justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-medium text-slate-800 dark:text-slate-200 break-words flex flex-wrap items-center gap-1">
+                                    <span className="text-indigo-500 dark:text-indigo-400">
+                                      ↳
+                                    </span>
+                                    {isGift && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                        <Gift className="w-2.5 h-2.5" />
+                                        <span>赠品</span>
+                                      </span>
+                                    )}
+                                    <span>{item.title}</span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap gap-x-1.5">
+                                    <span className={itemMeta.textColor}>
+                                      {itemMeta.icon} {itemMeta.shortLabel}
+                                    </span>
+                                    <span>· {item.subCategory}</span>
+                                    {item.purchaseSource && (
+                                      <span>· {item.purchaseSource}</span>
+                                    )}
+                                  </div>
                                 </div>
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap gap-x-1.5">
-                                  <span className={itemMeta.textColor}>
-                                    {itemMeta.icon} {itemMeta.shortLabel}
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`font-mono-num font-semibold ${
+                                      isGift
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-slate-900 dark:text-slate-100'
+                                    }`}
+                                  >
+                                    {formatCurrency(item.amount)}
                                   </span>
-                                  <span>· {item.subCategory}</span>
-                                  {item.purchaseSource && (
-                                    <span>· {item.purchaseSource}</span>
-                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={lockStatus !== 'unlocked'}
+                                    onClick={() => onEditSplitItem(exp, item)}
+                                    aria-label={`编辑分单 ${item.title}`}
+                                    className="p-1.5 text-slate-500 dark:text-slate-400 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-35"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={lockStatus !== 'unlocked'}
+                                    onClick={() => requestDeleteSplitItem(exp, item)}
+                                    aria-label={`删除分单 ${item.title}`}
+                                    className="p-1.5 text-slate-500 dark:text-slate-400 rounded hover:bg-red-100 dark:hover:bg-red-950/60 hover:text-red-700 disabled:opacity-35"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="font-mono-num font-semibold text-slate-900 dark:text-slate-100">
-                                  {formatCurrency(item.amount)}
+                            );
+                          })}
+                          <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span>
+                                小计{' '}
+                                <strong className="font-mono-num text-slate-800 dark:text-slate-200">
+                                  {formatCurrency(splitStats?.splitSum || 0)}
+                                </strong>
+                                {' / '}
+                                <span className="font-mono-num">
+                                  {formatCurrency(exp.amount)}
                                 </span>
-                                <button
-                                  type="button"
-                                  disabled={lockStatus !== 'unlocked'}
-                                  onClick={() => onEditSplitItem(exp, item)}
-                                  aria-label={`编辑分单 ${item.title}`}
-                                  className="p-1.5 text-slate-500 dark:text-slate-400 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-35"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={lockStatus !== 'unlocked'}
-                                  onClick={() => requestDeleteSplitItem(exp, item)}
-                                  aria-label={`删除分单 ${item.title}`}
-                                  className="p-1.5 text-slate-500 dark:text-slate-400 rounded hover:bg-red-100 dark:hover:bg-red-950/60 hover:text-red-700 disabled:opacity-35"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
+                              </span>
+                              {splitStats && splitStats.isBalanced ? (
+                                <span className="inline-flex items-center gap-0.5 font-medium text-emerald-700 dark:text-emerald-400">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>价格一致</span>
+                                </span>
+                              ) : splitStats ? (
+                                <span className="inline-flex items-center gap-0.5 font-mono-num font-medium text-amber-700 dark:text-amber-400">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  <span>
+                                    {splitStats.remaining > 0
+                                      ? `未分配 ${formatCurrency(splitStats.remaining)}`
+                                      : `超出 ${formatCurrency(Math.abs(splitStats.remaining))}`}
+                                  </span>
+                                </span>
+                              ) : null}
                             </div>
-                          );
-                        })
+                            {lockStatus === 'unlocked' && (
+                              <button
+                                type="button"
+                                onClick={() => onAddSplitItem(exp)}
+                                className="inline-flex items-center gap-0.5 text-indigo-700 dark:text-indigo-300 font-medium"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>继续添加明细</span>
+                              </button>
+                            )}
+                          </div>
+                        </>
                       )}
                     </div>
                   )}

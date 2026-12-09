@@ -198,7 +198,7 @@ service cloud.firestore {
         (!('majorCategoryId' in item) || (item.majorCategoryId is string && item.majorCategoryId.size() <= 40)) &&
         (!('majorCategoryLabel' in item) || (item.majorCategoryLabel is string && item.majorCategoryLabel.size() <= 60)) &&
         item.subCategory is string && item.subCategory.size() >= 1 && item.subCategory.size() <= 40 &&
-        (item.amount is int || item.amount is float) && item.amount > 0 && item.amount <= 100000000 &&
+        (item.amount is int || item.amount is float) && item.amount >= 0 && item.amount <= 100000000 &&
         (!('purchaseSource' in item) || (item.purchaseSource is string && item.purchaseSource.size() <= 40)) &&
         (!('notes' in item) || (item.notes is string && item.notes.size() <= 500));
     }

@@ -141,7 +141,7 @@ test('sanitizes custom categories, purchase sources, and normalizes 无来源 to
   assert.equal(expWithPlatform.purchaseSource, '京东');
 });
 
-test('sanitizes merged orders and splitItems with rounding and 无来源 normalization', () => {
+test('sanitizes merged orders and splitItems with rounding, 0-yuan gifts, and 无来源 normalization', () => {
   const cleanedSplits = sanitizeSplitItems([
     {
       id: 'item_1',
@@ -169,21 +169,30 @@ test('sanitizes merged orders and splitItems with rounding and 无来源 normali
       amount: 30,
     },
     {
-      id: 'item_zero',
-      title: '零元项',
+      id: 'item_gift',
+      title: '香葱 约20g',
+      majorCategory: 'daily',
+      subCategory: '买菜生鲜',
+      amount: 0,
+    },
+    {
+      id: 'item_negative',
+      title: '非法负数项',
       majorCategory: 'daily',
       subCategory: '日用百货',
-      amount: 0,
+      amount: -5,
     },
   ]);
 
-  assert.equal(cleanedSplits.length, 2);
+  assert.equal(cleanedSplits.length, 3);
   assert.equal(cleanedSplits[0].title, '韩国不粘锅');
   assert.equal(cleanedSplits[0].amount, 298.46);
   assert.equal(cleanedSplits[0].purchaseSource, '');
   assert.equal(cleanedSplits[0].notes, '主锅');
   assert.ok(cleanedSplits[1].id.startsWith('sp-'));
   assert.equal(cleanedSplits[1].title, '自动生成安全ID项');
+  assert.equal(cleanedSplits[2].title, '香葱 约20g');
+  assert.equal(cleanedSplits[2].amount, 0);
 
   const mergedExp = sanitizeExpenseInput({
     date: '2026-11-13',
@@ -199,7 +208,29 @@ test('sanitizes merged orders and splitItems with rounding and 无来源 normali
 
   assert.equal(mergedExp.isMerged, true);
   assert.equal(mergedExp.subCategory, '合单汇总');
-  assert.equal(mergedExp.splitItems?.length, 2);
+  assert.equal(mergedExp.splitItems?.length, 3);
+  assert.equal(mergedExp.splitItems?.[2].amount, 0);
+
+  // Non-split standalone expense and income still strictly forbid 0 amount
+  assert.throws(() =>
+    sanitizeExpenseInput({
+      date: '2026-12-08',
+      title: '独立零元消费不允许',
+      majorCategory: 'daily',
+      subCategory: '买菜生鲜',
+      amount: 0,
+      payer: 'shared',
+    })
+  );
+  assert.throws(() =>
+    sanitizeIncomeInput({
+      date: '2026-12-08',
+      title: '零元收入不允许',
+      category: '其他收入',
+      amount: 0,
+      recipient: 'A',
+    })
+  );
 });
 
 test('sanitizes custom statDimensions and preserves custom dimension IDs on categories', () => {

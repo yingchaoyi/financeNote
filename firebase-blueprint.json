@@ -246,7 +246,7 @@
         },
         "splitItems": {
           "type": "array",
-          "description": "Bounded list (max 50) of itemized split sub-expenses belonging to a merged order."
+          "description": "Bounded list (max 50) of itemized split sub-expenses belonging to a merged order; individual split item amounts may be 0 for gift items while parent expense amount remains strictly positive."
         },
         "lockByA": {
           "type": "boolean"

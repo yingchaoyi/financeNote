@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, Layers, X } from 'lucide-react';
+import { AlertTriangle, Gift, Layers, X } from 'lucide-react';
 import {
   PAYMENT_CHANNELS,
   buildMergedOrderDraft,
@@ -7,6 +7,7 @@ import {
   formatCurrency,
   getEffectivePurchaseSources,
   getPurchaseSourceLabel,
+  isGiftSplitItem,
   resolveExpenseMajorCategoryMeta,
 } from '../utils/finance';
 import type {
@@ -422,6 +423,7 @@ export function MergeExpensesModal({
             </div>
             <div className="max-h-44 overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-700/70 px-3.5">
               {draft.splitItems.map((item) => {
+                const isGift = isGiftSplitItem(item);
                 const meta = resolveExpenseMajorCategoryMeta(
                   {
                     majorCategory: item.majorCategory,
@@ -436,11 +438,17 @@ export function MergeExpensesModal({
                     className="py-2 flex items-start justify-between gap-3 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-medium text-slate-800 dark:text-slate-200 break-words">
-                        <span className="text-indigo-500 dark:text-indigo-400 mr-1">
+                      <div className="font-medium text-slate-800 dark:text-slate-200 break-words flex flex-wrap items-center gap-1">
+                        <span className="text-indigo-500 dark:text-indigo-400">
                           ↳
                         </span>
-                        {item.title}
+                        {isGift && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                            <Gift className="w-2.5 h-2.5" />
+                            <span>赠品</span>
+                          </span>
+                        )}
+                        <span>{item.title}</span>
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5">
                         <span className={meta.textColor}>
@@ -452,7 +460,13 @@ export function MergeExpensesModal({
                         <span>来源：{getPurchaseSourceLabel(item.purchaseSource)}</span>
                       </div>
                     </div>
-                    <span className="font-mono-num font-medium text-slate-900 dark:text-slate-100 shrink-0">
+                    <span
+                      className={`font-mono-num font-medium shrink-0 ${
+                        isGift
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
                       {formatCurrency(item.amount)}
                     </span>
                   </div>

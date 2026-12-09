@@ -15,6 +15,7 @@ import {
   filterIncomesByGranularity,
   filterLedgerExpenses,
   filterLedgerIncomes,
+  formatGiftCsvTitle,
   generateExpensesCsv,
   getAccountTypeMeta,
   getEffectiveCategories,
@@ -29,6 +30,7 @@ import {
   getPurchaseSourceLabel,
   getWeekRange,
   isCustomPeriodKey,
+  isGiftSplitItem,
   matchesAnySearchTerm,
   matchesMultiSource,
   matchesPeriodFilter,
@@ -1251,6 +1253,101 @@ test('buildMergedOrderDraft consolidates normal and already-merged expenses into
     ['无碘盐 + 生抽', '厨房纸', '保鲜膜', '韩国不粘锅']
   );
 });
+
+test('merged order 0-yuan gift split items preserve price consistency, zero-impact stats, and CSV export parity', () => {
+  const settings: HouseholdSettings = {
+    householdName: '测试账本',
+    moveInDate: '2026-06-01',
+    partnerA: { id: 'A', name: '比卡超' },
+    partnerB: { id: 'B', name: '波加曼' },
+    accounts: sampleAccounts,
+    budgets: baseBudgets,
+    purchaseSources: ['盒马鲜生', '淘宝'],
+  };
+
+  const hemaMerged = makeExpense({
+    id: 'exp-hema-1',
+    date: '2026-12-08',
+    title: '盒马鲜生 白萝卜/虫草花/玉米/布拉塔等',
+    majorCategory: 'daily',
+    subCategory: '合单汇总',
+    amount: 43.63,
+    payer: 'shared',
+    paymentChannel: 'alipay',
+    accountId: 'acc-boc',
+    isMerged: true,
+    splitItems: [
+      { id: 's1', title: '白萝卜 300g', majorCategory: 'daily', subCategory: '买菜生鲜', amount: 0.87 },
+      { id: 's2', title: '鲜虫草花 120g', majorCategory: 'daily', subCategory: '买菜生鲜', amount: 1.88 },
+      { id: 's3', title: '超甜金银水果玉米 400g', majorCategory: 'daily', subCategory: '买菜生鲜', amount: 10.18 },
+      { id: 's4', title: '罗勒 20g', majorCategory: 'daily', subCategory: '买菜生鲜', amount: 4.37 },
+      { id: 's5', title: '和润 布拉塔奶酪 300g', majorCategory: 'daily', subCategory: '买菜生鲜', amount: 25.33 },
+      { id: 's6', title: '环保包装费', majorCategory: 'daily', subCategory: '其他日常', amount: 1.0 },
+      { id: 's7', title: '香葱 约20g', majorCategory: 'daily', subCategory: '买菜生鲜', amount: 0 },
+    ],
+  });
+
+  // 1. Summary & price consistency check
+  const summary = getMergedSplitSummary(hemaMerged);
+  assert.equal(summary.splitCount, 7);
+  assert.equal(summary.giftCount, 1);
+  assert.equal(summary.splitSum, 43.63);
+  assert.equal(summary.remaining, 0);
+  assert.equal(summary.isBalanced, true);
+  assert.equal(isGiftSplitItem(hemaMerged.splitItems![6]), true);
+  assert.equal(isGiftSplitItem(hemaMerged.splitItems![0]), false);
+
+  // Price mismatch detection when subtotal differs from parent total
+  const mismatched = {
+    ...hemaMerged,
+    amount: 45.0,
+  };
+  const mismatchSummary = getMergedSplitSummary(mismatched);
+  assert.equal(mismatchSummary.isBalanced, false);
+  assert.equal(mismatchSummary.remaining, 1.37);
+
+  // 2. Stats neutrality: adding 0-yuan gift does not distort daily/total spending
+  const expanded = expandExpensesForStats([hemaMerged]);
+  assert.equal(expanded.length, 7);
+  const periodSummary = calculatePeriodSummary(
+    [hemaMerged],
+    [],
+    baseBudgets,
+    '2026-12',
+    sampleAccounts,
+    settings
+  );
+  assert.equal(periodSummary.dailyTotal, 43.63);
+  assert.equal(periodSummary.grandTotalOutflow, 43.63);
+
+  // 3. CSV export includes gift row with 0.00 and avoids duplicate 【赠】 prefix
+  assert.equal(formatGiftCsvTitle('香葱 约20g'), '【赠品】香葱 约20g');
+  assert.equal(formatGiftCsvTitle('【赠】香葱 约20g'), '【赠】香葱 约20g');
+  const csv = generateExpensesCsv([hemaMerged], settings);
+  assert.ok(csv.includes('合单 (7 笔明细，含 1 赠品)'));
+  assert.ok(csv.includes('↳ 【赠品】香葱 约20g'));
+  assert.ok(csv.includes(',0.00,'));
+
+  // 4. Batch-merging an existing merged order preserves its 0-yuan gift item
+  const extraExpense = makeExpense({
+    id: 'exp-extra',
+    date: '2026-12-08',
+    title: '矿泉水',
+    majorCategory: 'daily',
+    subCategory: '饮品零食',
+    amount: 6.37,
+    payer: 'shared',
+    paymentChannel: 'alipay',
+    accountId: 'acc-boc',
+  });
+  const batchDraft = buildMergedOrderDraft([hemaMerged, extraExpense], settings);
+  assert.equal(batchDraft.splitItems.length, 8);
+  assert.equal(batchDraft.amount, 50.0);
+  const preservedGift = batchDraft.splitItems.find((i) => i.title === '香葱 约20g');
+  assert.ok(preservedGift);
+  assert.equal(preservedGift.amount, 0);
+});
+
 
 
 
