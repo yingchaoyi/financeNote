@@ -20,13 +20,13 @@ import {
   getDefaultUtilityMonthRange,
   getMonthKey,
   getPayerLabel,
-  getSelectableUtilityMonths,
   isDualLocked,
   resolveExpenseAccountLabel,
   resolveExpensePayer,
   shiftMonthKey,
   type UtilityEnergySeriesId,
 } from '../utils/finance';
+import { MonthPickerField } from './MonthPickerField';
 import type {
   ExpenseRecord,
   HouseholdSettings,
@@ -56,11 +56,6 @@ export function UtilityEnergyView({
   isDark = false,
   onOpenNewEntry,
 }: UtilityEnergyViewProps) {
-  const selectableMonths = useMemo(
-    () => getSelectableUtilityMonths(expenses, incomes),
-    [expenses, incomes]
-  );
-
   const defaultRange = useMemo(
     () => getDefaultUtilityMonthRange(expenses, settings),
     [expenses, settings]
@@ -84,19 +79,21 @@ export function UtilityEnergyView({
     'all'
   );
 
-  // Compute earliest & latest matched utility months for quick-range buttons
+  // Compute earliest/latest matched utility months & set of active months (for picker dots)
   const matchedBounds = useMemo(() => {
     const expanded = expandExpensesForStats(expenses);
     let earliest: string | null = null;
     let latest: string | null = null;
+    const monthSet = new Set<string>();
     for (const exp of expanded) {
       if (!classifyUtilityEnergyExpense(exp, settings)) continue;
       const mk = getMonthKey(exp.date);
       if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+      monthSet.add(mk);
       if (!earliest || mk < earliest) earliest = mk;
       if (!latest || mk > latest) latest = mk;
     }
-    return { earliest, latest };
+    return { earliest, latest, monthSet };
   }, [expenses, settings]);
 
   // Anchor month for "近6个月 / 近12个月" quick ranges: latest matched month or current month
@@ -365,33 +362,27 @@ export function UtilityEnergyView({
               <span>自定义周期</span>
             </span>
             <div className="flex items-center gap-1.5">
-              <select
+              <MonthPickerField
                 value={activeStartMonth}
-                onChange={(e) => handleStartMonthChange(e.target.value)}
-                aria-label="选择开始月份"
-                data-testid="utility-start-month"
-                className="px-2.5 py-1.5 text-xs font-mono-num font-medium bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-200"
-              >
-                {selectableMonths.map((mk) => (
-                  <option key={mk} value={mk}>
-                    {mk}
-                  </option>
-                ))}
-              </select>
+                onChange={handleStartMonthChange}
+                label="选择开始月份"
+                rangeStart={activeStartMonth}
+                rangeEnd={activeEndMonth}
+                activeMonths={matchedBounds.monthSet}
+                align="left"
+                testId="utility-start-month"
+              />
               <span className="text-xs text-slate-400 dark:text-slate-500">至</span>
-              <select
+              <MonthPickerField
                 value={activeEndMonth}
-                onChange={(e) => handleEndMonthChange(e.target.value)}
-                aria-label="选择结束月份"
-                data-testid="utility-end-month"
-                className="px-2.5 py-1.5 text-xs font-mono-num font-medium bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md text-slate-800 dark:text-slate-200"
-              >
-                {selectableMonths.map((mk) => (
-                  <option key={mk} value={mk}>
-                    {mk}
-                  </option>
-                ))}
-              </select>
+                onChange={handleEndMonthChange}
+                label="选择结束月份"
+                rangeStart={activeStartMonth}
+                rangeEnd={activeEndMonth}
+                activeMonths={matchedBounds.monthSet}
+                align="left"
+                testId="utility-end-month"
+              />
             </div>
           </div>
 
@@ -497,7 +488,7 @@ export function UtilityEnergyView({
       </div>
 
       {/* Main Monthly Multi-Series Line Chart */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5 min-w-0 overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
