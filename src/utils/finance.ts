@@ -781,11 +781,14 @@ export function resolveExpensePayer(
   exp: Pick<ExpenseRecord, 'payer' | 'accountId'>,
   accounts: PaymentAccount[] = []
 ): PayerType {
+  if (exp.payer === 'A' || exp.payer === 'B' || exp.payer === 'shared') {
+    return exp.payer;
+  }
   if (exp.accountId) {
     const matched = accounts.find((a) => a.id === exp.accountId);
     if (matched) return matched.owner;
   }
-  return exp.payer;
+  return 'shared';
 }
 
 export function formatAccountDisplay(

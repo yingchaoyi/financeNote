@@ -111,26 +111,6 @@ export function MergeExpensesModal({
   const actorName =
     activePartner === 'A' ? settings.partnerA.name : settings.partnerB.name;
 
-  const handlePayerChange = (nextPayer: PayerType) => {
-    setPayer(nextPayer);
-    if (accountId) {
-      const currentAcc = settings.accounts.find((a) => a.id === accountId);
-      if (currentAcc && currentAcc.owner !== nextPayer) {
-        setAccountId('');
-      }
-    }
-  };
-
-  const handleAccountChange = (nextAccountId: string) => {
-    setAccountId(nextAccountId);
-    if (nextAccountId) {
-      const acc = settings.accounts.find((a) => a.id === nextAccountId);
-      if (acc) {
-        setPayer(acc.owner);
-      }
-    }
-  };
-
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (hasLocked) {
@@ -154,8 +134,6 @@ export function MergeExpensesModal({
     const matchedAccount = accountId
       ? settings.accounts.find((a) => a.id === accountId)
       : undefined;
-    const effectiveAccountId =
-      matchedAccount && matchedAccount.owner === payer ? matchedAccount.id : undefined;
 
     setSubmitting(true);
     setError('');
@@ -166,7 +144,7 @@ export function MergeExpensesModal({
         amount: Math.round(parsedAmount * 100) / 100,
         payer,
         paymentChannel,
-        accountId: effectiveAccountId,
+        accountId: matchedAccount ? matchedAccount.id : undefined,
         purchaseSource: purchaseSource.trim() || undefined,
         notes: notes.trim() || undefined,
         splitItems: draft.splitItems,
@@ -333,7 +311,7 @@ export function MergeExpensesModal({
               <select
                 id="merge-payer"
                 value={payer}
-                onChange={(e) => handlePayerChange(e.target.value as PayerType)}
+                onChange={(e) => setPayer(e.target.value as PayerType)}
                 className="w-full px-3 py-2 text-base sm:text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               >
                 <option value="A">{settings.partnerA.name}</option>
@@ -375,7 +353,7 @@ export function MergeExpensesModal({
               <select
                 id="merge-account"
                 value={accountId}
-                onChange={(e) => handleAccountChange(e.target.value)}
+                onChange={(e) => setAccountId(e.target.value)}
                 className="w-full px-3 py-2 text-base sm:text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               >
                 <option value="">不指定具体银行卡</option>

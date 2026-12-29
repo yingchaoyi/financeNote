@@ -492,11 +492,36 @@ test('account owner and custom category edits propagate dynamically to existing 
     ],
   };
 
-  assert.equal(resolveExpensePayer(existingExpenses[0], updatedAccounts), 'shared');
+  // Explicit payer ('A') is preserved even when the bound bank card is owned by 'shared'
+  assert.equal(resolveExpensePayer(existingExpenses[0], updatedAccounts), 'A');
 
   const paySummary = calculatePaymentSummary(existingExpenses, updatedAccounts);
-  assert.equal(paySummary.paidByA, 0);
-  assert.equal(paySummary.paidByShared, 6076.04);
+  assert.equal(paySummary.paidByA, 6076.04);
+  assert.equal(paySummary.paidByShared, 0);
+  assert.equal(paySummary.byAccount[0].owner, 'shared');
+  assert.equal(paySummary.byAccount[0].accountName, '中国银行 (7515)');
+
+  // Partner B (波加曼) can also pay using the shared bank card
+  const partnerBOnSharedCard = makeExpense({
+    id: 'exp-b-shared-card',
+    date: '2026-11-15',
+    title: '日用品采购',
+    amount: 65.9,
+    payer: 'B',
+    paymentChannel: 'alipay',
+    accountId: 'acc-boc-7515',
+    majorCategory: 'daily',
+    subCategory: '日用消耗',
+  });
+  assert.equal(resolveExpensePayer(partnerBOnSharedCard, updatedAccounts), 'B');
+  const combinedPaySummary = calculatePaymentSummary(
+    [existingExpenses[0], partnerBOnSharedCard],
+    updatedAccounts
+  );
+  assert.equal(combinedPaySummary.paidByA, 6076.04);
+  assert.equal(combinedPaySummary.paidByB, 65.9);
+  assert.equal(combinedPaySummary.paidByShared, 0);
+  assert.equal(combinedPaySummary.byAccount[0].amount, 6141.94);
 
   const periodSummary = calculatePeriodSummary(
     existingExpenses,
@@ -508,7 +533,7 @@ test('account owner and custom category edits propagate dynamically to existing 
   );
   assert.equal(periodSummary.dailyTotal, 0);
   assert.equal(periodSummary.durableTotal, 6076.04);
-  assert.equal(periodSummary.paymentSummary.paidByShared, 6076.04);
+  assert.equal(periodSummary.paymentSummary.paidByA, 6076.04);
 
   const annualSummary = calculateAnnualSummary(
     existingExpenses,
@@ -524,7 +549,8 @@ test('account owner and custom category edits propagate dynamically to existing 
   assert.equal(meta.statGroup, 'durable');
 
   const csv = generateExpensesCsv(existingExpenses, updatedSettings);
-  assert.ok(csv.includes('共同账户'));
+  assert.ok(csv.includes('比卡超'));
+  assert.ok(csv.includes('中国银行 (尾号7515) · 共同账户'));
   assert.ok(csv.includes('大件耐用品（新名称）'));
 });
 

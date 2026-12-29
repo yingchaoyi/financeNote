@@ -11,7 +11,6 @@ import {
   getEffectivePurchaseSources,
   getMergedOrderOriginalAmount,
   getMergedSplitSummary,
-  getPayerLabel,
   parsePeriodFilter,
   recalculateMergedOrderTotals,
   resolveExpensePayer,
@@ -137,7 +136,6 @@ export function EntryModal({
   const [lockOnCreate, setLockOnCreate] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [accountUnboundHint, setAccountUnboundHint] = useState('');
 
   // Inline quick-add account state
   const [showAddAccount, setShowAddAccount] = useState(false);
@@ -153,7 +151,6 @@ export function EntryModal({
   useEffect(() => {
     if (!open) return;
     setError('');
-    setAccountUnboundHint('');
     setSubmitting(false);
     setShowAddAccount(false);
     setNewAccName('');
@@ -342,30 +339,8 @@ export function EntryModal({
     setSubCategory(matched.subCategories[0] || '其他');
   };
 
-  const handlePayerChange = (nextPayer: PayerType) => {
-    setPayer(nextPayer);
-    if (accountId) {
-      const currentAcc = settings.accounts.find((a) => a.id === accountId);
-      if (currentAcc && currentAcc.owner !== nextPayer) {
-        setAccountId('');
-        setAccountUnboundHint(
-          `已自动解除原「${formatAccountDisplay(currentAcc, settings)}」绑定；如需指定${getPayerLabel(nextPayer, settings)}的银行卡，可在下方重新选择。`
-        );
-        return;
-      }
-    }
-    setAccountUnboundHint('');
-  };
-
   const handleAccountSelect = (nextAccountId: string) => {
-    setAccountUnboundHint('');
     setAccountId(nextAccountId);
-    if (nextAccountId) {
-      const acc = settings.accounts.find((a) => a.id === nextAccountId);
-      if (acc) {
-        setPayer(acc.owner);
-      }
-    }
   };
 
   const handleCreateQuickAccount = async () => {
@@ -383,7 +358,6 @@ export function EntryModal({
         lastFour: newAccLast4.trim() ? newAccLast4.trim().slice(-4) : undefined,
       });
       setAccountId(created.id);
-      setPayer(created.owner);
       setShowAddAccount(false);
       setNewAccName('');
       setNewAccLast4('');
@@ -449,15 +423,10 @@ export function EntryModal({
       }
 
       if (mode === 'expense') {
-        const rawMatchedAccount = accountId
+        const matchedAccount = accountId
           ? settings.accounts.find((a) => a.id === accountId)
           : undefined;
-        // Guarantee payer choice is never silently overridden by a bank card belonging to a different owner
-        const effectiveAccount =
-          rawMatchedAccount && rawMatchedAccount.owner === payer
-            ? rawMatchedAccount
-            : undefined;
-        const effectiveAccountId = effectiveAccount ? effectiveAccount.id : '';
+        const effectiveAccountId = matchedAccount ? matchedAccount.id : '';
         const nextSplitItems = isMerged ? editingExpense?.splitItems || [] : [];
         const recalculated =
           isMerged && editingExpense
@@ -478,8 +447,8 @@ export function EntryModal({
             payer,
             paymentChannel,
             accountId: effectiveAccountId,
-            accountLabelSnapshot: effectiveAccount
-              ? formatAccountDisplay(effectiveAccount, settings)
+            accountLabelSnapshot: matchedAccount
+              ? formatAccountDisplay(matchedAccount, settings)
               : '',
             purchaseSource: purchaseSource.trim(),
             notes: notes.trim(),
@@ -891,9 +860,7 @@ export function EntryModal({
                       <select
                         id="entry-payer"
                         value={payer}
-                        onChange={(e) =>
-                          handlePayerChange(e.target.value as PayerType)
-                        }
+                        onChange={(e) => setPayer(e.target.value as PayerType)}
                         className="w-full px-3 py-2 text-base sm:text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-400/20"
                       >
                         <option value="A">{settings.partnerA.name}</option>
@@ -958,15 +925,6 @@ export function EntryModal({
                         </option>
                       ))}
                     </select>
-
-                    {accountUnboundHint && (
-                      <div
-                        data-testid="payer-account-unbound-hint"
-                        className="text-[11px] leading-relaxed text-blue-700 dark:text-blue-300 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/70 rounded-md px-3 py-2"
-                      >
-                        {accountUnboundHint}
-                      </div>
-                    )}
 
                     {showAddAccount && (
                       <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-md space-y-3">
