@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -355,6 +356,12 @@ export function subscribeHouseholdData(
               : undefined,
             subCategory: String(raw.subCategory || ''),
             amount: Number(raw.amount) || 0,
+            originalAmount:
+              typeof raw.originalAmount === 'number' &&
+              Number.isFinite(raw.originalAmount) &&
+              raw.originalAmount > 0
+                ? raw.originalAmount
+                : undefined,
             payer: (raw.payer || 'A') as ExpenseRecord['payer'],
             paymentChannel: (raw.paymentChannel || 'wechat') as ExpenseRecord['paymentChannel'],
             accountId: raw.accountId ? String(raw.accountId) : undefined,
@@ -509,19 +516,18 @@ export const firestoreLedgerService = {
       );
     }
 
-    const nextAccountId =
-      payload.accountId !== undefined
-        ? payload.accountId || ''
-        : existing.accountId || '';
+    const hasAccountIdUpdate = 'accountId' in payload;
+    const nextAccountId = hasAccountIdUpdate
+      ? payload.accountId || ''
+      : existing.accountId || '';
     const matchedAccount = nextAccountId
       ? settings.accounts.find((a) => a.id === nextAccountId)
       : undefined;
-    const nextSnapshot =
-      payload.accountId !== undefined
-        ? matchedAccount
-          ? formatAccountDisplay(matchedAccount, settings)
-          : ''
-        : existing.accountLabelSnapshot || '';
+    const nextSnapshot = hasAccountIdUpdate
+      ? matchedAccount
+        ? formatAccountDisplay(matchedAccount, settings)
+        : ''
+      : existing.accountLabelSnapshot || '';
 
     const clean = sanitizeExpenseInput({
       date: payload.date ?? existing.date,
@@ -531,6 +537,10 @@ export const firestoreLedgerService = {
       majorCategoryLabel: payload.majorCategoryLabel ?? existing.majorCategoryLabel,
       subCategory: payload.subCategory ?? existing.subCategory,
       amount: payload.amount ?? existing.amount,
+      originalAmount:
+        'originalAmount' in payload
+          ? payload.originalAmount
+          : existing.originalAmount,
       payer: payload.payer ?? existing.payer,
       paymentChannel: payload.paymentChannel ?? existing.paymentChannel ?? 'wechat',
       accountId: nextAccountId,
@@ -552,26 +562,36 @@ export const firestoreLedgerService = {
       lockedAtB: existing.lockedAtB || '',
     });
 
+    const updatePayload: Record<string, unknown> = {
+      date: clean.date,
+      title: clean.title,
+      majorCategory: clean.majorCategory,
+      majorCategoryId: clean.majorCategoryId,
+      majorCategoryLabel: clean.majorCategoryLabel,
+      subCategory: clean.subCategory,
+      amount: clean.amount,
+      payer: clean.payer,
+      paymentChannel: clean.paymentChannel,
+      accountId: clean.accountId,
+      accountLabelSnapshot: clean.accountLabelSnapshot,
+      purchaseSource: clean.purchaseSource,
+      notes: clean.notes,
+      isMerged: clean.isMerged,
+      splitItems: clean.splitItems,
+      updatedAt: serverTimestamp(),
+    };
+    if (clean.originalAmount !== undefined) {
+      updatePayload.originalAmount = clean.originalAmount;
+    } else if (existing.originalAmount !== undefined) {
+      updatePayload.originalAmount = deleteField();
+    }
+
     const path = `households/${ctx.householdId}/expenses/${existing.id}`;
     try {
-      await updateDoc(doc(db, 'households', ctx.householdId, 'expenses', existing.id), {
-        date: clean.date,
-        title: clean.title,
-        majorCategory: clean.majorCategory,
-        majorCategoryId: clean.majorCategoryId,
-        majorCategoryLabel: clean.majorCategoryLabel,
-        subCategory: clean.subCategory,
-        amount: clean.amount,
-        payer: clean.payer,
-        paymentChannel: clean.paymentChannel,
-        accountId: clean.accountId,
-        accountLabelSnapshot: clean.accountLabelSnapshot,
-        purchaseSource: clean.purchaseSource,
-        notes: clean.notes,
-        isMerged: clean.isMerged,
-        splitItems: clean.splitItems,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(
+        doc(db, 'households', ctx.householdId, 'expenses', existing.id),
+        updatePayload
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }

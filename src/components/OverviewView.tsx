@@ -7,6 +7,7 @@ import {
   Gift,
   Layers,
   Lock,
+  RotateCcw,
   ShieldCheck,
   TrendingDown,
   TrendingUp,
@@ -22,6 +23,7 @@ import {
   getPayerLabel,
   getPurchaseSourceLabel,
   isGiftSplitItem,
+  isRefundedSplitItem,
   matchesPeriodFilter,
   resolveExpenseAccountLabel,
   resolveExpenseMajorCategoryMeta,
@@ -705,6 +707,7 @@ export function OverviewView({
                     ) : (
                       splitItems.map((item) => {
                         const isGift = isGiftSplitItem(item);
+                        const isRefunded = isRefundedSplitItem(item);
                         const childMeta = resolveExpenseMajorCategoryMeta(
                           {
                             majorCategory: item.majorCategory,
@@ -716,35 +719,62 @@ export function OverviewView({
                         return (
                           <div
                             key={item.id}
-                            className="flex items-center justify-between gap-2 text-xs py-1"
+                            className={`flex items-center justify-between gap-2 text-xs py-1 ${
+                              isRefunded ? 'opacity-80' : ''
+                            }`}
                           >
                             <div className="min-w-0">
                               <div className="font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1 min-w-0">
                                 <span className="text-indigo-500 dark:text-indigo-400 shrink-0">
                                   ↳
                                 </span>
+                                {isRefunded && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 shrink-0">
+                                    <RotateCcw className="w-2.5 h-2.5" />
+                                    <span>已退货退款</span>
+                                  </span>
+                                )}
                                 {isGift && (
                                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
                                     <Gift className="w-2.5 h-2.5" />
                                     <span>赠品</span>
                                   </span>
                                 )}
-                                <span className="truncate">{item.title}</span>
+                                <span
+                                  className={`truncate ${
+                                    isRefunded
+                                      ? 'line-through text-slate-400 dark:text-slate-500'
+                                      : ''
+                                  }`}
+                                >
+                                  {item.title}
+                                </span>
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                 <span className={childMeta.textColor}>{childMeta.shortLabel}</span> ·{' '}
                                 {item.subCategory} · {getPurchaseSourceLabel(item.purchaseSource)}
                               </div>
                             </div>
-                            <span
-                              className={`font-mono-num font-medium shrink-0 ${
-                                isGift
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : 'text-slate-900 dark:text-slate-100'
-                              }`}
-                            >
-                              {formatCurrency(item.amount)}
-                            </span>
+                            {isRefunded ? (
+                              <div className="text-right shrink-0">
+                                <div className="font-mono-num text-[10px] line-through text-slate-400 dark:text-slate-500">
+                                  {formatCurrency(item.amount)}
+                                </div>
+                                <div className="font-mono-num font-medium text-rose-600 dark:text-rose-400">
+                                  退 {formatCurrency(item.refundAmount ?? item.amount)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span
+                                className={`font-mono-num font-medium shrink-0 ${
+                                  isGift
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-slate-900 dark:text-slate-100'
+                                }`}
+                              >
+                                {formatCurrency(item.amount)}
+                              </span>
+                            )}
                           </div>
                         );
                       })
@@ -911,6 +941,7 @@ export function OverviewView({
                   } else {
                     for (const item of splitItems) {
                       const isGift = isGiftSplitItem(item);
+                      const isRefunded = isRefundedSplitItem(item);
                       const childMeta = resolveExpenseMajorCategoryMeta(
                         {
                           majorCategory: item.majorCategory,
@@ -922,20 +953,36 @@ export function OverviewView({
                       rows.push(
                         <tr
                           key={`${exp.id}-${item.id}`}
-                          className="bg-slate-50/60 dark:bg-slate-800/30"
+                          className={`bg-slate-50/60 dark:bg-slate-800/30 ${
+                            isRefunded ? 'opacity-80' : ''
+                          }`}
                         >
                           <td className="py-2.5 px-4 text-xs text-slate-400 dark:text-slate-500 font-mono-num">
-                            {isGift ? '↳ 赠品' : '↳ 明细'}
+                            {isRefunded ? '↳ 退款' : isGift ? '↳ 赠品' : '↳ 明细'}
                           </td>
                           <td className="py-2.5 px-4" colSpan={3}>
                             <div className="text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                              {isRefunded && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                                  <RotateCcw className="w-2.5 h-2.5" />
+                                  <span>已退货退款</span>
+                                </span>
+                              )}
                               {isGift && (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                                   <Gift className="w-2.5 h-2.5" />
                                   <span>赠品</span>
                                 </span>
                               )}
-                              <span>{item.title}</span>
+                              <span
+                                className={
+                                  isRefunded
+                                    ? 'line-through text-slate-400 dark:text-slate-500'
+                                    : ''
+                                }
+                              >
+                                {item.title}
+                              </span>
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                               <span className={childMeta.textColor}>{childMeta.shortLabel}</span>
@@ -947,12 +994,25 @@ export function OverviewView({
                           </td>
                           <td
                             className={`py-2.5 px-4 text-right font-mono-num text-xs font-medium whitespace-nowrap ${
-                              isGift
-                                ? 'text-emerald-700 dark:text-emerald-400'
-                                : 'text-slate-800 dark:text-slate-200'
+                              isRefunded
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : isGift
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-slate-800 dark:text-slate-200'
                             }`}
                           >
-                            {formatCurrency(item.amount)}
+                            {isRefunded ? (
+                              <div>
+                                <div className="text-[10px] line-through text-slate-400 dark:text-slate-500">
+                                  {formatCurrency(item.amount)}
+                                </div>
+                                <div>
+                                  实退 {formatCurrency(item.refundAmount ?? item.amount)}
+                                </div>
+                              </div>
+                            ) : (
+                              formatCurrency(item.amount)
+                            )}
                           </td>
                           <td className="py-2.5 px-4" />
                         </tr>

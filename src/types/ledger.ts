@@ -74,6 +74,8 @@ export interface SplitExpenseItem {
   amount: number;
   purchaseSource?: string;
   notes?: string;
+  isRefunded?: boolean; // 是否已退货/退款（不计入总账）
+  refundAmount?: number; // 实际退款金额（可能因优惠券叠加与原商品价不同）
 }
 
 export interface ExpenseRecord {
@@ -84,7 +86,8 @@ export interface ExpenseRecord {
   majorCategoryId?: string;
   majorCategoryLabel?: string;
   subCategory: string;
-  amount: number;
+  amount: number; // 计入总账的实付净额（合单有退款时 = 原总额 - 退款合计，最低 0）
+  originalAmount?: number; // 合单发生商品退款前的原始实付总额
   payer: PayerType; // 由谁支付：A / B / 共同账户
   paymentChannel?: PaymentChannel; // 支付渠道：微信支付 / 支付宝 / 银行卡直付等
   accountId?: string; // 关联付款账户 ID（如中国银行信用卡、中信储蓄卡）

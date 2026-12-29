@@ -10,8 +10,10 @@ import {
   Gift,
   Layers,
   Lock,
+  Minus,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
@@ -34,6 +36,7 @@ import {
   getPayerLabel,
   getPurchaseSourceLabel,
   isGiftSplitItem,
+  isRefundedSplitItem,
   matchesMultiSource,
   matchesSplitItemFilters,
   parseSearchTerms,
@@ -53,6 +56,10 @@ import {
   MultiSelectFilter,
   type MultiSelectOption,
 } from './MultiSelectFilter';
+import {
+  SplitRefundModal,
+  type ApplySplitRefundsPayload,
+} from './SplitRefundModal';
 import type {
   ExpenseRecord,
   HouseholdSettings,
@@ -95,6 +102,10 @@ interface LedgerViewProps {
   onAddSplitItem: (parentExpense: ExpenseRecord) => void;
   onEditSplitItem: (parentExpense: ExpenseRecord, item: SplitExpenseItem) => void;
   onDeleteSplitItem: (parentExpense: ExpenseRecord, itemId: string) => void;
+  onApplySplitRefunds: (
+    parentExpense: ExpenseRecord,
+    payload: ApplySplitRefundsPayload
+  ) => Promise<void> | void;
 }
 
 export function LedgerView({
@@ -118,6 +129,7 @@ export function LedgerView({
   onAddSplitItem,
   onEditSplitItem,
   onDeleteSplitItem,
+  onApplySplitRefunds,
 }: LedgerViewProps) {
   const [ledgerTab, setLedgerTab] = useState<'expenses' | 'incomes'>('expenses');
   const [searchQuery, setSearchQuery] = useState('');
@@ -132,6 +144,8 @@ export function LedgerView({
   const [selectedExpenseIds, setSelectedExpenseIds] = useState<Record<string, boolean>>({});
   const [selectedIncomeIds, setSelectedIncomeIds] = useState<Record<string, boolean>>({});
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [refundTargetExpense, setRefundTargetExpense] =
+    useState<ExpenseRecord | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{
     target: DeleteConfirmTarget;
     execute: () => Promise<void> | void;
@@ -1062,6 +1076,18 @@ export function LedgerView({
                                   </span>
                                 )
                               )}
+                              {splitStats && splitStats.refundCount > 0 && (
+                                <span
+                                  data-testid="merged-refund-summary-badge"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium font-mono-num bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/80"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>
+                                    已退 {splitStats.refundCount} 件 · -
+                                    {formatCurrency(splitStats.refundTotal)}
+                                  </span>
+                                </span>
+                              )}
                               {exp.purchaseSource && (
                                 <span className="text-slate-500 dark:text-slate-400">
                                   · 来源：{sourceLabel}
@@ -1152,26 +1178,56 @@ export function LedgerView({
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-right font-mono-num font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                          {formatCurrency(exp.amount)}
+                        <td className="py-3 px-4 text-right font-mono-num whitespace-nowrap">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {formatCurrency(exp.amount)}
+                          </div>
+                          {splitStats && splitStats.refundCount > 0 && (
+                            <div className="text-[11px] text-rose-600 dark:text-rose-400 mt-0.5">
+                              原 {formatCurrency(splitStats.originalAmount)} · 退{' '}
+                              {formatCurrency(splitStats.refundTotal)}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
                             {exp.isMerged ? (
-                              <button
-                                type="button"
-                                disabled={lockStatus !== 'unlocked'}
-                                onClick={() => onAddSplitItem(exp)}
-                                title={
-                                  lockStatus !== 'unlocked'
-                                    ? '合单已上锁，请先解锁再添加明细'
-                                    : '在此合单下添加分单明细'
-                                }
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded hover:bg-indigo-100 dark:hover:bg-indigo-900/60 disabled:opacity-40 disabled:cursor-not-allowed"
-                              >
-                                <Plus className="w-3 h-3" />
-                                <span>添明细</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={lockStatus !== 'unlocked'}
+                                  onClick={() => onAddSplitItem(exp)}
+                                  title={
+                                    lockStatus !== 'unlocked'
+                                      ? '合单已上锁，请先解锁再添加明细'
+                                      : '在此合单下添加分单明细'
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded hover:bg-indigo-100 dark:hover:bg-indigo-900/60 disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>添明细</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    lockStatus !== 'unlocked' ||
+                                    splitItems.length === 0
+                                  }
+                                  onClick={() => setRefundTargetExpense(exp)}
+                                  data-testid={`merged-refund-btn-${exp.id}`}
+                                  title={
+                                    lockStatus !== 'unlocked'
+                                      ? '合单已上锁，请先解锁再登记商品退款'
+                                      : splitItems.length === 0
+                                        ? '请先添加商品明细后再登记退款'
+                                        : '勾选已退货商品并填写实际退款金额'
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded hover:bg-rose-100 dark:hover:bg-rose-900/60 disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                  <span>商品退款</span>
+                                </button>
+                              </>
                             ) : (
                               <button
                                 type="button"
@@ -1282,6 +1338,7 @@ export function LedgerView({
                                   <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
                                     {splitItems.map((item) => {
                                       const isGift = isGiftSplitItem(item);
+                                      const isRefunded = isRefundedSplitItem(item);
                                       const itemMeta = resolveExpenseMajorCategoryMeta(
                                         {
                                           majorCategory: item.majorCategory,
@@ -1293,13 +1350,24 @@ export function LedgerView({
                                       return (
                                         <div
                                           key={item.id}
-                                          className="py-2 flex items-center justify-between gap-4 text-xs"
+                                          className={`py-2 flex items-center justify-between gap-4 text-xs ${
+                                            isRefunded ? 'opacity-80' : ''
+                                          }`}
                                         >
                                           <div className="min-w-0">
                                             <div className="font-medium text-slate-800 dark:text-slate-200 flex flex-wrap items-center gap-1.5">
                                               <span className="text-indigo-500 dark:text-indigo-400">
                                                 ↳
                                               </span>
+                                              {isRefunded && (
+                                                <span
+                                                  data-testid="split-refunded-badge"
+                                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800"
+                                                >
+                                                  <RotateCcw className="w-2.5 h-2.5" />
+                                                  <span>已退货退款</span>
+                                                </span>
+                                              )}
                                               {isGift && (
                                                 <span
                                                   data-testid="split-gift-badge"
@@ -1309,7 +1377,15 @@ export function LedgerView({
                                                   <span>赠品</span>
                                                 </span>
                                               )}
-                                              <span>{item.title}</span>
+                                              <span
+                                                className={
+                                                  isRefunded
+                                                    ? 'line-through text-slate-400 dark:text-slate-500'
+                                                    : ''
+                                                }
+                                              >
+                                                {item.title}
+                                              </span>
                                             </div>
                                             <div className="text-slate-500 dark:text-slate-400 mt-0.5 pl-4 flex flex-wrap items-center gap-x-1.5">
                                               <span className={itemMeta.textColor}>
@@ -1340,15 +1416,29 @@ export function LedgerView({
                                           </div>
 
                                           <div className="flex items-center gap-3 shrink-0">
-                                            <span
-                                              className={`font-mono-num font-semibold ${
-                                                isGift
-                                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                                  : 'text-slate-900 dark:text-slate-100'
-                                              }`}
-                                            >
-                                              {formatCurrency(item.amount)}
-                                            </span>
+                                            {isRefunded ? (
+                                              <div className="text-right">
+                                                <div className="font-mono-num text-[11px] line-through text-slate-400 dark:text-slate-500">
+                                                  {formatCurrency(item.amount)}
+                                                </div>
+                                                <div className="font-mono-num font-semibold text-rose-600 dark:text-rose-400">
+                                                  实退{' '}
+                                                  {formatCurrency(
+                                                    item.refundAmount ?? item.amount
+                                                  )}
+                                                </div>
+                                              </div>
+                                            ) : (
+                                              <span
+                                                className={`font-mono-num font-semibold ${
+                                                  isGift
+                                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                                    : 'text-slate-900 dark:text-slate-100'
+                                                }`}
+                                              >
+                                                {formatCurrency(item.amount)}
+                                              </span>
+                                            )}
                                             <div className="inline-flex items-center gap-1">
                                               <button
                                                 type="button"
@@ -1379,13 +1469,20 @@ export function LedgerView({
                                   <div className="pt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                                       <span>
-                                        明细小计{' '}
+                                        {splitStats && splitStats.refundCount > 0
+                                          ? '原明细小计 '
+                                          : '明细小计 '}
                                         <strong className="font-mono-num text-slate-800 dark:text-slate-200">
                                           {formatCurrency(splitStats?.splitSum || 0)}
                                         </strong>{' '}
-                                        / 合单总额{' '}
+                                        /{' '}
+                                        {splitStats && splitStats.refundCount > 0
+                                          ? '原合单总额 '
+                                          : '合单总额 '}
                                         <span className="font-mono-num">
-                                          {formatCurrency(exp.amount)}
+                                          {formatCurrency(
+                                            splitStats?.originalAmount ?? exp.amount
+                                          )}
                                         </span>
                                       </span>
                                       {splitStats && splitStats.isBalanced ? (
@@ -1409,6 +1506,15 @@ export function LedgerView({
                                           </span>
                                         </span>
                                       ) : null}
+                                      {splitStats && splitStats.refundCount > 0 && (
+                                        <span className="text-[11px] font-mono-num text-rose-700 dark:text-rose-300">
+                                          已退 {splitStats.refundCount} 件 (-
+                                          {formatCurrency(splitStats.refundTotal)}) · 实付净额{' '}
+                                          <strong className="text-slate-900 dark:text-slate-100">
+                                            {formatCurrency(exp.amount)}
+                                          </strong>
+                                        </span>
+                                      )}
                                       {splitStats && splitStats.giftCount > 0 && (
                                         <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
                                           含 {splitStats.giftCount} 件赠品 (¥0.00)
@@ -1416,14 +1522,26 @@ export function LedgerView({
                                       )}
                                     </div>
                                     {lockStatus === 'unlocked' && (
-                                      <button
-                                        type="button"
-                                        onClick={() => onAddSplitItem(exp)}
-                                        className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300 font-medium hover:underline"
-                                      >
-                                        <Plus className="w-3 h-3" />
-                                        <span>继续添加明细</span>
-                                      </button>
+                                      <div className="flex items-center gap-3">
+                                        {splitItems.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setRefundTargetExpense(exp)}
+                                            className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-300 font-medium hover:underline"
+                                          >
+                                            <Minus className="w-3 h-3" />
+                                            <span>商品退款</span>
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => onAddSplitItem(exp)}
+                                          className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300 font-medium hover:underline"
+                                        >
+                                          <Plus className="w-3 h-3" />
+                                          <span>继续添加明细</span>
+                                        </button>
+                                      </div>
                                     )}
                                   </div>
                                 </>
@@ -1717,6 +1835,12 @@ export function LedgerView({
                       <div className="text-base font-bold font-mono-num text-slate-900 dark:text-slate-100">
                         {formatCurrency(exp.amount)}
                       </div>
+                      {splitStats && splitStats.refundCount > 0 && (
+                        <div className="text-[10px] font-mono-num text-rose-600 dark:text-rose-400">
+                          原 {formatCurrency(splitStats.originalAmount)} · 退{' '}
+                          {formatCurrency(splitStats.refundTotal)}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1753,6 +1877,15 @@ export function LedgerView({
                               </span>
                             </span>
                           )
+                        )}
+                        {splitStats && splitStats.refundCount > 0 && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium font-mono-num bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            <span>
+                              已退 {splitStats.refundCount} 件 (-
+                              {formatCurrency(splitStats.refundTotal)})
+                            </span>
+                          </span>
                         )}
                         {exp.purchaseSource && (
                           <span className="text-slate-500 dark:text-slate-400">
@@ -1799,6 +1932,7 @@ export function LedgerView({
                         <>
                           {splitItems.map((item) => {
                             const isGift = isGiftSplitItem(item);
+                            const isRefunded = isRefundedSplitItem(item);
                             const itemMeta = resolveExpenseMajorCategoryMeta(
                               {
                                 majorCategory: item.majorCategory,
@@ -1810,20 +1944,36 @@ export function LedgerView({
                             return (
                               <div
                                 key={item.id}
-                                className="pb-2 border-b border-slate-200/70 dark:border-slate-700/70 flex items-start justify-between gap-2 text-xs"
+                                className={`pb-2 border-b border-slate-200/70 dark:border-slate-700/70 flex items-start justify-between gap-2 text-xs ${
+                                  isRefunded ? 'opacity-80' : ''
+                                }`}
                               >
                                 <div className="min-w-0 flex-1">
                                   <div className="font-medium text-slate-800 dark:text-slate-200 break-words flex flex-wrap items-center gap-1">
                                     <span className="text-indigo-500 dark:text-indigo-400">
                                       ↳
                                     </span>
+                                    {isRefunded && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                                        <RotateCcw className="w-2.5 h-2.5" />
+                                        <span>已退货退款</span>
+                                      </span>
+                                    )}
                                     {isGift && (
                                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                                         <Gift className="w-2.5 h-2.5" />
                                         <span>赠品</span>
                                       </span>
                                     )}
-                                    <span>{item.title}</span>
+                                    <span
+                                      className={
+                                        isRefunded
+                                          ? 'line-through text-slate-400 dark:text-slate-500'
+                                          : ''
+                                      }
+                                    >
+                                      {item.title}
+                                    </span>
                                   </div>
                                   <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap gap-x-1.5">
                                     <span className={itemMeta.textColor}>
@@ -1836,15 +1986,29 @@ export function LedgerView({
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
-                                  <span
-                                    className={`font-mono-num font-semibold ${
-                                      isGift
-                                        ? 'text-emerald-700 dark:text-emerald-400'
-                                        : 'text-slate-900 dark:text-slate-100'
-                                    }`}
-                                  >
-                                    {formatCurrency(item.amount)}
-                                  </span>
+                                  {isRefunded ? (
+                                    <div className="text-right">
+                                      <div className="font-mono-num text-[10px] line-through text-slate-400 dark:text-slate-500">
+                                        {formatCurrency(item.amount)}
+                                      </div>
+                                      <div className="font-mono-num font-semibold text-rose-600 dark:text-rose-400">
+                                        退{' '}
+                                        {formatCurrency(
+                                          item.refundAmount ?? item.amount
+                                        )}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <span
+                                      className={`font-mono-num font-semibold ${
+                                        isGift
+                                          ? 'text-emerald-700 dark:text-emerald-400'
+                                          : 'text-slate-900 dark:text-slate-100'
+                                      }`}
+                                    >
+                                      {formatCurrency(item.amount)}
+                                    </span>
+                                  )}
                                   <button
                                     type="button"
                                     disabled={lockStatus !== 'unlocked'}
@@ -1870,13 +2034,17 @@ export function LedgerView({
                           <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                               <span>
-                                小计{' '}
+                                {splitStats && splitStats.refundCount > 0
+                                  ? '原小计 '
+                                  : '小计 '}
                                 <strong className="font-mono-num text-slate-800 dark:text-slate-200">
                                   {formatCurrency(splitStats?.splitSum || 0)}
                                 </strong>
                                 {' / '}
                                 <span className="font-mono-num">
-                                  {formatCurrency(exp.amount)}
+                                  {formatCurrency(
+                                    splitStats?.originalAmount ?? exp.amount
+                                  )}
                                 </span>
                               </span>
                               {splitStats && splitStats.isBalanced ? (
@@ -1894,16 +2062,33 @@ export function LedgerView({
                                   </span>
                                 </span>
                               ) : null}
+                              {splitStats && splitStats.refundCount > 0 && (
+                                <span className="font-mono-num text-rose-700 dark:text-rose-300">
+                                  实付净额 {formatCurrency(exp.amount)}
+                                </span>
+                              )}
                             </div>
                             {lockStatus === 'unlocked' && (
-                              <button
-                                type="button"
-                                onClick={() => onAddSplitItem(exp)}
-                                className="inline-flex items-center gap-0.5 text-indigo-700 dark:text-indigo-300 font-medium"
-                              >
-                                <Plus className="w-3 h-3" />
-                                <span>继续添加明细</span>
-                              </button>
+                              <div className="flex items-center gap-2.5">
+                                {splitItems.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setRefundTargetExpense(exp)}
+                                    className="inline-flex items-center gap-0.5 text-rose-700 dark:text-rose-300 font-medium"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                    <span>商品退款</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => onAddSplitItem(exp)}
+                                  className="inline-flex items-center gap-0.5 text-indigo-700 dark:text-indigo-300 font-medium"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>继续添加明细</span>
+                                </button>
+                              </div>
                             )}
                           </div>
                         </>
@@ -1913,17 +2098,32 @@ export function LedgerView({
 
                   {/* Mobile Card Action Footer */}
                   <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {exp.isMerged ? (
-                        <button
-                          type="button"
-                          disabled={lockStatus !== 'unlocked'}
-                          onClick={() => onAddSplitItem(exp)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-md disabled:opacity-40"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>添明细</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={lockStatus !== 'unlocked'}
+                            onClick={() => onAddSplitItem(exp)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-md disabled:opacity-40"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>添明细</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              lockStatus !== 'unlocked' ||
+                              splitItems.length === 0
+                            }
+                            onClick={() => setRefundTargetExpense(exp)}
+                            data-testid={`mobile-merged-refund-btn-${exp.id}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded-md disabled:opacity-40"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                            <span>商品退款</span>
+                          </button>
+                        </>
                       ) : (
                         <button
                           type="button"
@@ -2153,6 +2353,21 @@ export function LedgerView({
               [created.id]: true,
             }));
           }
+        }}
+      />
+
+      {/* Split Item Refund Modal */}
+      <SplitRefundModal
+        open={Boolean(refundTargetExpense)}
+        expense={refundTargetExpense}
+        settings={settings}
+        onClose={() => setRefundTargetExpense(null)}
+        onConfirm={async (exp, payload) => {
+          await onApplySplitRefunds(exp, payload);
+          setExpandedMergedIds((prev) => ({
+            ...prev,
+            [exp.id]: true,
+          }));
         }}
       />
 

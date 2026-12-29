@@ -190,7 +190,9 @@ service cloud.firestore {
           'subCategory',
           'amount',
           'purchaseSource',
-          'notes'
+          'notes',
+          'isRefunded',
+          'refundAmount'
         ]) &&
         isValidId(item.id) &&
         item.title is string && item.title.size() >= 1 && item.title.size() <= 120 &&
@@ -200,7 +202,9 @@ service cloud.firestore {
         item.subCategory is string && item.subCategory.size() >= 1 && item.subCategory.size() <= 40 &&
         (item.amount is int || item.amount is float) && item.amount >= 0 && item.amount <= 100000000 &&
         (!('purchaseSource' in item) || (item.purchaseSource is string && item.purchaseSource.size() <= 40)) &&
-        (!('notes' in item) || (item.notes is string && item.notes.size() <= 500));
+        (!('notes' in item) || (item.notes is string && item.notes.size() <= 500)) &&
+        (!('isRefunded' in item) || item.isRefunded is bool) &&
+        (!('refundAmount' in item) || ((item.refundAmount is int || item.refundAmount is float) && item.refundAmount >= 0 && item.refundAmount <= 100000000));
     }
 
     // Validation Blueprint: ExpenseRecord
@@ -234,6 +238,7 @@ service cloud.firestore {
           'majorCategory',
           'subCategory',
           'amount',
+          'originalAmount',
           'payer',
           'paymentChannel',
           'accountId',
@@ -258,7 +263,10 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
         data.majorCategory in ['daily', 'fixed', 'durable'] &&
         data.subCategory is string && data.subCategory.size() >= 1 && data.subCategory.size() <= 40 &&
-        (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000000 &&
+        (data.amount is int || data.amount is float) &&
+        (data.amount > 0 || (('isMerged' in data) && data.isMerged == true && data.amount >= 0)) &&
+        data.amount <= 100000000 &&
+        (!('originalAmount' in data) || ((data.originalAmount is int || data.originalAmount is float) && data.originalAmount > 0 && data.originalAmount <= 100000000)) &&
         data.payer in ['A', 'B', 'shared'] &&
         data.paymentChannel in ['wechat', 'alipay', 'card_direct', 'unionpay', 'cash', 'other'] &&
         data.accountId is string && data.accountId.size() <= 128 &&
@@ -463,6 +471,7 @@ service cloud.firestore {
                 'majorCategory',
                 'subCategory',
                 'amount',
+                'originalAmount',
                 'payer',
                 'paymentChannel',
                 'accountId',

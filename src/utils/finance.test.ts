@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ACCOUNT_TYPES,
   DEFAULT_PURCHASE_SOURCES,
+  applyMergedSplitRefunds,
   buildMergedOrderDraft,
   calculateAnnualSummary,
   calculatePaymentSummary,
@@ -26,6 +27,7 @@ import {
   getEffectiveStatDimensions,
   getIsoWeekKey,
   getLockStatus,
+  getMergedOrderOriginalAmount,
   getMergedSplitSummary,
   getPeriodDefaultMonth,
   getPeriodFilterShortLabel,
@@ -34,6 +36,7 @@ import {
   getWeekRange,
   isCustomPeriodKey,
   isGiftSplitItem,
+  isRefundedSplitItem,
   listMonthsInRange,
   matchesAnySearchTerm,
   matchesMultiSource,
@@ -41,6 +44,7 @@ import {
   parseCustomDateRange,
   parsePeriodFilter,
   parseSearchTerms,
+  recalculateMergedOrderTotals,
   resolveExpenseMajorCategoryMeta,
   resolveExpensePayer,
   resolveStatDimensionMeta,
@@ -1578,12 +1582,173 @@ test('calculateUtilityEnergyMonthlySummary supports cross-year custom month rang
   assert.equal(summary.activeMonthCount, 4);
 });
 
+test('Merged order split item refunds handle Taobao coupon-stacking mismatch, exact net ledger totals, full refunds, and undo', () => {
+  const settings: HouseholdSettings = {
+    householdName: '栖居小家',
+    moveInDate: '2026-01-01',
+    partnerA: { id: 'A', name: '比卡超', pin: '1111' },
+    partnerB: { id: 'B', name: '波加曼', pin: '2222' },
+    budgets: baseBudgets,
+    accounts: sampleAccounts,
+  };
+  const baseOrder = makeExpense({
+    id: 'exp-ntp-3',
+    date: '2026-12-08',
+    title: '奶糖派 内衣 3件',
+    majorCategory: 'daily',
+    subCategory: '合单汇总',
+    amount: 419.42,
+    payer: 'shared',
+    purchaseSource: '淘宝',
+    isMerged: true,
+    splitItems: [
+      {
+        id: 'sp-1',
+        title: '博主专享 奶糖派大胸显大贝 贝壳杯透气版 薄雾玫瑰 70G',
+        majorCategory: 'daily',
+        subCategory: '内外衣裤',
+        amount: 142.37,
+        purchaseSource: '淘宝',
+      },
+      {
+        id: 'sp-2',
+        title: '博主专享 奶糖派大胸显大贝 贝壳杯透气版 香草奶油 70f',
+        majorCategory: 'daily',
+        subCategory: '内外衣裤',
+        amount: 142.37,
+        purchaseSource: '淘宝',
+      },
+      {
+        id: 'sp-3',
+        title: '奶糖派 光面贝壳杯大胸内衣女 海星白 2.0',
+        majorCategory: 'daily',
+        subCategory: '内外衣裤',
+        amount: 134.68,
+        purchaseSource: '淘宝',
+      },
+    ],
+  });
 
+  // Step 1: Refund Item 1 (original ¥142.37) with actual Taobao coupon-stacked refund ¥159.03
+  const step1 = applyMergedSplitRefunds(baseOrder, {
+    'sp-1': { isRefunded: true, refundAmount: 159.03 },
+    'sp-2': { isRefunded: false, refundAmount: 0 },
+    'sp-3': { isRefunded: false, refundAmount: 0 },
+  });
+  assert.equal(step1.refundCount, 1);
+  assert.equal(step1.refundTotal, 159.03);
+  assert.equal(step1.originalAmount, 419.42);
+  assert.equal(step1.amount, 260.39);
+  assert.equal(isRefundedSplitItem(step1.splitItems[0]), true);
+  assert.equal(step1.splitItems[0].refundAmount, 159.03);
+  assert.equal(isRefundedSplitItem(step1.splitItems[1]), false);
 
+  const orderAfter1: ExpenseRecord = {
+    ...baseOrder,
+    amount: step1.amount,
+    originalAmount: step1.originalAmount,
+    splitItems: step1.splitItems,
+  };
+  const summary1 = getMergedSplitSummary(orderAfter1);
+  assert.equal(summary1.isBalanced, true); // original 419.42 still equals splitSum 419.42!
+  assert.equal(summary1.originalAmount, 419.42);
+  assert.equal(summary1.refundTotal, 159.03);
+  assert.equal(summary1.netAmount, 260.39);
+  assert.equal(getMergedOrderOriginalAmount(orderAfter1), 419.42);
 
+  const expanded1 = expandExpensesForStats([orderAfter1]);
+  assert.equal(expanded1.length, 2); // Item 1 excluded!
+  const expandedSum1 =
+    Math.round(expanded1.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+  assert.equal(expandedSum1, 260.39); // Exact cent reconciliation!
 
+  // Step 2: Also refund Item 3 (¥134.68 -> ¥134.68), leaving only Item 2 kept
+  const step2 = applyMergedSplitRefunds(orderAfter1, {
+    'sp-1': { isRefunded: true, refundAmount: 159.03 },
+    'sp-2': { isRefunded: false, refundAmount: 0 },
+    'sp-3': { isRefunded: true, refundAmount: 134.68 },
+  });
+  assert.equal(step2.refundCount, 2);
+  assert.equal(step2.refundTotal, 293.71);
+  assert.equal(step2.amount, 125.71);
+  assert.equal(step2.originalAmount, 419.42);
 
+  const orderAfter2: ExpenseRecord = {
+    ...orderAfter1,
+    amount: step2.amount,
+    originalAmount: step2.originalAmount,
+    splitItems: step2.splitItems,
+  };
+  const expanded2 = expandExpensesForStats([orderAfter2]);
+  assert.equal(expanded2.length, 1);
+  assert.equal(expanded2[0].title, '博主专享 奶糖派大胸显大贝 贝壳杯透气版 香草奶油 70f');
+  assert.equal(expanded2[0].amount, 125.71);
 
+  const periodSummary = calculatePeriodSummary(
+    [orderAfter2],
+    [],
+    baseBudgets,
+    '2026-12',
+    sampleAccounts,
+    settings
+  );
+  assert.equal(periodSummary.dailyTotal, 125.71);
+  assert.equal(periodSummary.grandTotalOutflow, 125.71);
 
+  const annualSummary = calculateAnnualSummary([orderAfter2], [], '2026', settings);
+  assert.equal(annualSummary.totalOutflow, 125.71);
 
+  const csv = generateExpensesCsv([orderAfter2], settings, {
+    periodLabel: '2026-12',
+  });
+  assert.ok(csv.includes('125.71'));
+  assert.ok(csv.includes('【已退货退款】博主专享 奶糖派大胸显大贝 贝壳杯透气版 薄雾玫瑰 70G'));
+  assert.ok(csv.includes('实退 ¥159.03'));
 
+  // Step 3: Full refund of all 3 items (exceeds or equals 419.42 -> net 0.00, excluded from totals)
+  const fullRefund = applyMergedSplitRefunds(orderAfter2, {
+    'sp-1': { isRefunded: true, refundAmount: 159.03 },
+    'sp-2': { isRefunded: true, refundAmount: 142.37 },
+    'sp-3': { isRefunded: true, refundAmount: 134.68 },
+  });
+  assert.equal(fullRefund.refundCount, 3);
+  assert.equal(fullRefund.amount, 0);
+  const fullOrder: ExpenseRecord = {
+    ...orderAfter2,
+    amount: fullRefund.amount,
+    originalAmount: fullRefund.originalAmount,
+    splitItems: fullRefund.splitItems,
+  };
+  assert.equal(expandExpensesForStats([fullOrder]).length, 0);
+  assert.equal(
+    calculatePeriodSummary(
+      [fullOrder],
+      [],
+      baseBudgets,
+      '2026-12',
+      sampleAccounts,
+      settings
+    ).grandTotalOutflow,
+    0
+  );
+
+  // Step 4: Undo all refunds -> restores original ¥419.42 cleanly
+  const undone = applyMergedSplitRefunds(fullOrder, {
+    'sp-1': { isRefunded: false, refundAmount: 0 },
+    'sp-2': { isRefunded: false, refundAmount: 0 },
+    'sp-3': { isRefunded: false, refundAmount: 0 },
+  });
+  assert.equal(undone.refundCount, 0);
+  assert.equal(undone.refundTotal, 0);
+  assert.equal(undone.amount, 419.42);
+  assert.equal(undone.originalAmount, undefined);
+
+  // Step 5: Deleting a refunded split item recalculates net total cleanly
+  const afterDeleteRefunded = recalculateMergedOrderTotals(
+    orderAfter1,
+    orderAfter1.splitItems!.filter((x) => x.id !== 'sp-1')
+  );
+  assert.equal(afterDeleteRefunded.refundCount, 0);
+  assert.equal(afterDeleteRefunded.amount, 419.42);
+  assert.equal(afterDeleteRefunded.originalAmount, undefined);
+});

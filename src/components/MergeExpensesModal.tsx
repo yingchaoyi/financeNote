@@ -111,6 +111,16 @@ export function MergeExpensesModal({
   const actorName =
     activePartner === 'A' ? settings.partnerA.name : settings.partnerB.name;
 
+  const handlePayerChange = (nextPayer: PayerType) => {
+    setPayer(nextPayer);
+    if (accountId) {
+      const currentAcc = settings.accounts.find((a) => a.id === accountId);
+      if (currentAcc && currentAcc.owner !== nextPayer) {
+        setAccountId('');
+      }
+    }
+  };
+
   const handleAccountChange = (nextAccountId: string) => {
     setAccountId(nextAccountId);
     if (nextAccountId) {
@@ -141,6 +151,12 @@ export function MergeExpensesModal({
       return;
     }
 
+    const matchedAccount = accountId
+      ? settings.accounts.find((a) => a.id === accountId)
+      : undefined;
+    const effectiveAccountId =
+      matchedAccount && matchedAccount.owner === payer ? matchedAccount.id : undefined;
+
     setSubmitting(true);
     setError('');
     try {
@@ -150,7 +166,7 @@ export function MergeExpensesModal({
         amount: Math.round(parsedAmount * 100) / 100,
         payer,
         paymentChannel,
-        accountId: accountId || undefined,
+        accountId: effectiveAccountId,
         purchaseSource: purchaseSource.trim() || undefined,
         notes: notes.trim() || undefined,
         splitItems: draft.splitItems,
@@ -317,7 +333,7 @@ export function MergeExpensesModal({
               <select
                 id="merge-payer"
                 value={payer}
-                onChange={(e) => setPayer(e.target.value as PayerType)}
+                onChange={(e) => handlePayerChange(e.target.value as PayerType)}
                 className="w-full px-3 py-2 text-base sm:text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               >
                 <option value="A">{settings.partnerA.name}</option>

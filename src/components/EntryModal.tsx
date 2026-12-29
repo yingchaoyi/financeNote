@@ -9,8 +9,11 @@ import {
   formatCurrency,
   getEffectiveCategories,
   getEffectivePurchaseSources,
+  getMergedOrderOriginalAmount,
   getMergedSplitSummary,
+  getPayerLabel,
   parsePeriodFilter,
+  recalculateMergedOrderTotals,
   resolveExpensePayer,
   resolveStatDimensionMeta,
 } from '../utils/finance';
@@ -48,6 +51,7 @@ interface EntryModalProps {
       majorCategoryLabel?: string;
       subCategory: string;
       amount: number;
+      originalAmount?: number;
       payer: PayerType;
       paymentChannel: PaymentChannel;
       accountId?: string;
@@ -133,6 +137,7 @@ export function EntryModal({
   const [lockOnCreate, setLockOnCreate] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [accountUnboundHint, setAccountUnboundHint] = useState('');
 
   // Inline quick-add account state
   const [showAddAccount, setShowAddAccount] = useState(false);
@@ -148,6 +153,7 @@ export function EntryModal({
   useEffect(() => {
     if (!open) return;
     setError('');
+    setAccountUnboundHint('');
     setSubmitting(false);
     setShowAddAccount(false);
     setNewAccName('');
@@ -215,7 +221,13 @@ export function EntryModal({
       setMode('expense');
       setDate(editingExpense.date);
       setTitle(editingExpense.title);
-      setAmount(String(editingExpense.amount));
+      setAmount(
+        String(
+          editingExpense.isMerged
+            ? getMergedOrderOriginalAmount(editingExpense)
+            : editingExpense.amount
+        )
+      );
       setMajorCategory(
         matchedCat
           ? resolveStatDimensionMeta(matchedCat.statGroup, settingsRef.current).role
@@ -311,6 +323,7 @@ export function EntryModal({
   const splitSummary = splitParentExpense
     ? getMergedSplitSummary({
         amount: splitParentExpense.amount,
+        originalAmount: splitParentExpense.originalAmount,
         isMerged: splitParentExpense.isMerged,
         splitItems: editingSplitItem
           ? (splitParentExpense.splitItems || []).filter(
@@ -329,7 +342,23 @@ export function EntryModal({
     setSubCategory(matched.subCategories[0] || '其他');
   };
 
+  const handlePayerChange = (nextPayer: PayerType) => {
+    setPayer(nextPayer);
+    if (accountId) {
+      const currentAcc = settings.accounts.find((a) => a.id === accountId);
+      if (currentAcc && currentAcc.owner !== nextPayer) {
+        setAccountId('');
+        setAccountUnboundHint(
+          `已自动解除原「${formatAccountDisplay(currentAcc, settings)}」绑定；如需指定${getPayerLabel(nextPayer, settings)}的银行卡，可在下方重新选择。`
+        );
+        return;
+      }
+    }
+    setAccountUnboundHint('');
+  };
+
   const handleAccountSelect = (nextAccountId: string) => {
+    setAccountUnboundHint('');
     setAccountId(nextAccountId);
     if (nextAccountId) {
       const acc = settings.accounts.find((a) => a.id === nextAccountId);
@@ -406,6 +435,12 @@ export function EntryModal({
             amount: Math.round((numAmount + Number.EPSILON) * 100) / 100,
             purchaseSource: purchaseSource.trim(),
             notes: notes.trim(),
+            ...(editingSplitItem?.isRefunded
+              ? {
+                  isRefunded: true,
+                  refundAmount: editingSplitItem.refundAmount ?? editingSplitItem.amount,
+                }
+              : {}),
           },
           Boolean(editingSplitItem)
         );
@@ -414,9 +449,20 @@ export function EntryModal({
       }
 
       if (mode === 'expense') {
-        const matchedAccount = accountId
+        const rawMatchedAccount = accountId
           ? settings.accounts.find((a) => a.id === accountId)
           : undefined;
+        // Guarantee payer choice is never silently overridden by a bank card belonging to a different owner
+        const effectiveAccount =
+          rawMatchedAccount && rawMatchedAccount.owner === payer
+            ? rawMatchedAccount
+            : undefined;
+        const effectiveAccountId = effectiveAccount ? effectiveAccount.id : '';
+        const nextSplitItems = isMerged ? editingExpense?.splitItems || [] : [];
+        const recalculated =
+          isMerged && editingExpense
+            ? recalculateMergedOrderTotals(editingExpense, nextSplitItems, numAmount)
+            : { amount: numAmount, originalAmount: undefined };
         await onSaveExpense(
           {
             date,
@@ -427,17 +473,18 @@ export function EntryModal({
               ? '合单'
               : majorCategoryLabel || activeCategoryObj.shortLabel,
             subCategory: isMerged ? '合单汇总' : subCategory,
-            amount: numAmount,
+            amount: recalculated.amount,
+            originalAmount: recalculated.originalAmount,
             payer,
             paymentChannel,
-            accountId: accountId || undefined,
-            accountLabelSnapshot: matchedAccount
-              ? formatAccountDisplay(matchedAccount, settings)
-              : undefined,
+            accountId: effectiveAccountId,
+            accountLabelSnapshot: effectiveAccount
+              ? formatAccountDisplay(effectiveAccount, settings)
+              : '',
             purchaseSource: purchaseSource.trim(),
             notes: notes.trim(),
             isMerged,
-            splitItems: isMerged ? editingExpense?.splitItems || [] : [],
+            splitItems: nextSplitItems,
             lockByA: editingExpense
               ? editingExpense.lockByA
               : lockOnCreate && activePartner === 'A',
@@ -515,9 +562,10 @@ export function EntryModal({
                 (splitSummary.splitSum + (hasValidDraft ? parsedVal : 0) + Number.EPSILON) *
                   100
               ) / 100;
+            const parentOriginalTotal = getMergedOrderOriginalAmount(splitParentExpense);
             const projectedRemaining =
               Math.round(
-                (splitParentExpense.amount - projectedSum + Number.EPSILON) * 100
+                (parentOriginalTotal - projectedSum + Number.EPSILON) * 100
               ) / 100;
             const projectedBalanced = Math.abs(projectedRemaining) < 0.01;
 
@@ -534,9 +582,9 @@ export function EntryModal({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
                   <span>
-                    合单总额{' '}
+                    {splitSummary.refundCount > 0 ? '原合单总额 ' : '合单总额 '}
                     <strong className="font-mono-num text-slate-900 dark:text-slate-100">
-                      {formatCurrency(splitParentExpense.amount)}
+                      {formatCurrency(parentOriginalTotal)}
                     </strong>
                     {' · '}已有 {splitSummary.splitCount} 笔（
                     <span className="font-mono-num">
@@ -843,7 +891,9 @@ export function EntryModal({
                       <select
                         id="entry-payer"
                         value={payer}
-                        onChange={(e) => setPayer(e.target.value as PayerType)}
+                        onChange={(e) =>
+                          handlePayerChange(e.target.value as PayerType)
+                        }
                         className="w-full px-3 py-2 text-base sm:text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-400/20"
                       >
                         <option value="A">{settings.partnerA.name}</option>
@@ -908,6 +958,15 @@ export function EntryModal({
                         </option>
                       ))}
                     </select>
+
+                    {accountUnboundHint && (
+                      <div
+                        data-testid="payer-account-unbound-hint"
+                        className="text-[11px] leading-relaxed text-blue-700 dark:text-blue-300 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/70 rounded-md px-3 py-2"
+                      >
+                        {accountUnboundHint}
+                      </div>
+                    )}
 
                     {showAddAccount && (
                       <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-md space-y-3">

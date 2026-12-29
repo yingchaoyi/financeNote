@@ -54,12 +54,15 @@ import { OverviewView } from './components/OverviewView';
 import { PeriodPicker } from './components/PeriodPicker';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar, type NavTab } from './components/Sidebar';
+import type { ApplySplitRefundsPayload } from './components/SplitRefundModal';
 import { UtilityEnergyView } from './components/UtilityEnergyView';
 import {
+  formatCurrency,
   getAvailableMonths,
   isCustomPeriodKey,
   isDualLocked,
   matchesPeriodFilter,
+  recalculateMergedOrderTotals,
 } from './utils/finance';
 import type {
   ExpenseRecord,
@@ -555,12 +558,15 @@ export default function App() {
     const nextItems = isEdit
       ? existing.map((x) => (x.id === item.id ? item : x))
       : [...existing, item];
+    const totals = recalculateMergedOrderTotals(parentExpense, nextItems);
     await firestoreLedgerService.updateExpense(
       householdCtx,
       effectiveSettings,
       parentExpense,
       {
         isMerged: true,
+        amount: totals.amount,
+        originalAmount: totals.originalAmount,
         splitItems: nextItems,
       }
     );
@@ -580,18 +586,51 @@ export default function App() {
       const nextItems = (parentExpense.splitItems || []).filter(
         (x) => x.id !== itemId
       );
+      const totals = recalculateMergedOrderTotals(parentExpense, nextItems);
       await firestoreLedgerService.updateExpense(
         householdCtx,
         effectiveSettings,
         parentExpense,
         {
           isMerged: true,
+          amount: totals.amount,
+          originalAmount: totals.originalAmount,
           splitItems: nextItems,
         }
       );
       showToast('已从合单中移除该明细');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '移除明细失败', 'error');
+    }
+  };
+
+  const handleApplySplitRefunds = async (
+    parentExpense: ExpenseRecord,
+    payload: ApplySplitRefundsPayload
+  ) => {
+    if (!householdCtx) return;
+    if (parentExpense.lockByA || parentExpense.lockByB) {
+      throw new Error('该合单处于锁定状态，请先解锁后再登记商品退款');
+    }
+    await firestoreLedgerService.updateExpense(
+      householdCtx,
+      effectiveSettings,
+      parentExpense,
+      {
+        isMerged: true,
+        amount: payload.amount,
+        originalAmount: payload.originalAmount,
+        splitItems: payload.splitItems,
+      }
+    );
+    if (payload.refundCount > 0) {
+      showToast(
+        `已保存商品退款（${payload.refundCount} 件 · 实退 ${formatCurrency(payload.refundTotal)}），合单实付净额更新为 ${formatCurrency(payload.amount)}`
+      );
+    } else {
+      showToast(
+        `已撤销商品退款标记，合单总额恢复为 ${formatCurrency(payload.amount)}`
+      );
     }
   };
 
@@ -1225,6 +1264,7 @@ export default function App() {
                 setEntryModalOpen(true);
               }}
               onDeleteSplitItem={handleDeleteSplitItem}
+              onApplySplitRefunds={handleApplySplitRefunds}
             />
           )}
 

@@ -327,8 +327,19 @@ export function sanitizeSplitItems(raw: unknown): SplitExpenseItem[] {
     const rawSource = clampString(item.purchaseSource, 40);
     const purchaseSource = rawSource === '无来源' ? '' : rawSource;
 
+    const isRefunded = Boolean(item.isRefunded);
+    let refundAmount: number | undefined;
+    if (isRefunded) {
+      const rawRefund = Number(item.refundAmount);
+      if (Number.isFinite(rawRefund) && rawRefund >= 0 && rawRefund <= 100_000_000) {
+        refundAmount = Math.round((rawRefund + Number.EPSILON) * 100) / 100;
+      } else {
+        refundAmount = amount;
+      }
+    }
+
     seenIds.add(id);
-    cleaned.push({
+    const cleanedItem: SplitExpenseItem = {
       id,
       title,
       majorCategory,
@@ -338,7 +349,12 @@ export function sanitizeSplitItems(raw: unknown): SplitExpenseItem[] {
       amount,
       purchaseSource,
       notes: clampString(item.notes, 500),
-    });
+    };
+    if (isRefunded) {
+      cleanedItem.isRefunded = true;
+      cleanedItem.refundAmount = refundAmount ?? 0;
+    }
+    cleaned.push(cleanedItem);
   }
 
   return cleaned;
@@ -352,6 +368,7 @@ export interface SanitizedExpenseInput {
   majorCategoryLabel: string;
   subCategory: string;
   amount: number;
+  originalAmount?: number;
   payer: PayerType;
   paymentChannel: PaymentChannel;
   accountId: string;
@@ -374,6 +391,7 @@ export function sanitizeExpenseInput(input: {
   majorCategoryLabel?: unknown;
   subCategory: unknown;
   amount: unknown;
+  originalAmount?: unknown;
   payer: unknown;
   paymentChannel?: unknown;
   accountId?: unknown;
@@ -422,15 +440,35 @@ export function sanitizeExpenseInput(input: {
   const purchaseSource = rawSource === '无来源' ? '' : rawSource;
 
   const splitItems = sanitizeSplitItems(input.splitItems);
+  const hasRefundedSplit = isMerged && splitItems.some((item) => Boolean(item.isRefunded));
 
-  return {
+  let amount: number;
+  if (hasRefundedSplit) {
+    const num = Number(input.amount);
+    if (!Number.isFinite(num) || num < 0 || num > 100_000_000) {
+      throw new Error('合单扣减退款后的实付净额必须大于等于 0 且不超过 100,000,000。');
+    }
+    amount = Math.round((num + Number.EPSILON) * 100) / 100;
+  } else {
+    amount = sanitizePositiveAmount(input.amount, '消费金额');
+  }
+
+  let originalAmount: number | undefined;
+  if (hasRefundedSplit && input.originalAmount !== undefined && input.originalAmount !== null) {
+    const rawOrig = Number(input.originalAmount);
+    if (Number.isFinite(rawOrig) && rawOrig > 0 && rawOrig <= 100_000_000) {
+      originalAmount = Math.round((rawOrig + Number.EPSILON) * 100) / 100;
+    }
+  }
+
+  const sanitized: SanitizedExpenseInput = {
     date: sanitizeDateStr(input.date),
     title,
     majorCategory,
     majorCategoryId,
     majorCategoryLabel: clampString(input.majorCategoryLabel, 60),
     subCategory,
-    amount: sanitizePositiveAmount(input.amount, '消费金额'),
+    amount,
     payer,
     paymentChannel,
     accountId,
@@ -444,6 +482,12 @@ export function sanitizeExpenseInput(input: {
     lockedAtA: clampString(input.lockedAtA, 40),
     lockedAtB: clampString(input.lockedAtB, 40),
   };
+
+  if (originalAmount !== undefined) {
+    sanitized.originalAmount = originalAmount;
+  }
+
+  return sanitized;
 }
 
 export function sanitizeIncomeInput(input: {

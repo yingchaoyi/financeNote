@@ -291,5 +291,66 @@ test('sanitizes custom statDimensions and preserves custom dimension IDs on cate
   assert.equal(catsWithValidCustomDim[1].statGroup, 'daily');
 });
 
+test('sanitizeSplitItems and sanitizeExpenseInput preserve refund metadata and allow zero net amount only for refunded merged orders', () => {
+  const splits = sanitizeSplitItems([
+    {
+      id: 'sp-refund-1',
+      title: '薄雾玫瑰 70G',
+      majorCategory: 'daily',
+      subCategory: '内外衣裤',
+      amount: 142.37,
+      isRefunded: true,
+      refundAmount: 159.03,
+    },
+    {
+      id: 'sp-kept-2',
+      title: '香草奶油 70f',
+      majorCategory: 'daily',
+      subCategory: '内外衣裤',
+      amount: 142.37,
+      isRefunded: false,
+      refundAmount: 99,
+    },
+  ]);
+
+  assert.equal(splits.length, 2);
+  assert.equal(splits[0].isRefunded, true);
+  assert.equal(splits[0].refundAmount, 159.03);
+  assert.equal('isRefunded' in splits[1], false);
+  assert.equal('refundAmount' in splits[1], false);
+
+  const refundedMerged = sanitizeExpenseInput({
+    date: '2026-12-08',
+    title: '奶糖派 内衣 3件',
+    majorCategory: 'daily',
+    subCategory: '合单汇总',
+    amount: 0,
+    originalAmount: 419.42,
+    payer: 'shared',
+    isMerged: true,
+    splitItems: splits,
+  });
+
+  assert.equal(refundedMerged.amount, 0);
+  assert.equal(refundedMerged.originalAmount, 419.42);
+  assert.equal(refundedMerged.splitItems[0].isRefunded, true);
+  assert.equal(refundedMerged.splitItems[0].refundAmount, 159.03);
+
+  // Regular non-merged expense with 0 amount must still be rejected
+  assert.throws(
+    () =>
+      sanitizeExpenseInput({
+        date: '2026-12-08',
+        title: '普通0元消费',
+        majorCategory: 'daily',
+        subCategory: '买菜生鲜',
+        amount: 0,
+        payer: 'A',
+        isMerged: false,
+      }),
+    /必须大于 0/
+  );
+});
+
 
 

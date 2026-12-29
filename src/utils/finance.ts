@@ -365,17 +365,115 @@ export function formatGiftCsvTitle(title: string): string {
   return `【赠品】${clean}`;
 }
 
+export function isRefundedSplitItem(
+  item: Pick<SplitExpenseItem, 'isRefunded'>
+): boolean {
+  return Boolean(item.isRefunded);
+}
+
+export function getMergedOrderOriginalAmount(
+  exp: Pick<ExpenseRecord, 'amount' | 'originalAmount'>
+): number {
+  const orig = Number(exp.originalAmount);
+  if (Number.isFinite(orig) && orig > 0) {
+    return roundCents(orig);
+  }
+  return roundCents(Math.max(0, Number(exp.amount) || 0));
+}
+
+export interface SplitRefundSelection {
+  isRefunded: boolean;
+  refundAmount: number;
+}
+
+export function recalculateMergedOrderTotals(
+  exp: Pick<ExpenseRecord, 'amount' | 'originalAmount'>,
+  splitItems: SplitExpenseItem[],
+  overrideOriginalAmount?: number
+): {
+  amount: number;
+  originalAmount: number | undefined;
+  refundCount: number;
+  refundTotal: number;
+} {
+  const grossAmount =
+    overrideOriginalAmount !== undefined && Number.isFinite(overrideOriginalAmount)
+      ? roundCents(Math.max(0, overrideOriginalAmount))
+      : getMergedOrderOriginalAmount(exp);
+
+  let refundCount = 0;
+  let refundSum = 0;
+  for (const item of splitItems) {
+    if (isRefundedSplitItem(item)) {
+      refundCount += 1;
+      const rAmt = Number(item.refundAmount);
+      refundSum += Number.isFinite(rAmt) && rAmt >= 0 ? rAmt : 0;
+    }
+  }
+
+  const refundTotal = roundCents(refundSum);
+  const netAmount =
+    refundCount > 0 ? roundCents(Math.max(0, grossAmount - refundTotal)) : grossAmount;
+
+  return {
+    amount: netAmount,
+    originalAmount: refundCount > 0 ? grossAmount : undefined,
+    refundCount,
+    refundTotal,
+  };
+}
+
+export function applyMergedSplitRefunds(
+  exp: Pick<ExpenseRecord, 'amount' | 'originalAmount' | 'splitItems'>,
+  selections: Record<string, SplitRefundSelection>
+): {
+  amount: number;
+  originalAmount: number | undefined;
+  splitItems: SplitExpenseItem[];
+  refundCount: number;
+  refundTotal: number;
+} {
+  const items = Array.isArray(exp.splitItems) ? exp.splitItems : [];
+  const nextSplitItems: SplitExpenseItem[] = items.map((item) => {
+    const sel = selections[item.id];
+    if (sel?.isRefunded) {
+      const safeRefund = roundCents(Math.max(0, Number(sel.refundAmount) || 0));
+      return {
+        ...item,
+        isRefunded: true,
+        refundAmount: safeRefund,
+      };
+    }
+    const rest = { ...item };
+    delete rest.isRefunded;
+    delete rest.refundAmount;
+    return rest;
+  });
+
+  const totals = recalculateMergedOrderTotals(exp, nextSplitItems);
+  return {
+    ...totals,
+    splitItems: nextSplitItems,
+  };
+}
+
 export function getMergedSplitSummary(
-  exp: Pick<ExpenseRecord, 'amount' | 'isMerged' | 'splitItems'>
+  exp: Pick<ExpenseRecord, 'amount' | 'originalAmount' | 'isMerged' | 'splitItems'>
 ): {
   splitCount: number;
   giftCount: number;
+  refundCount: number;
+  refundTotal: number;
+  originalAmount: number;
+  netAmount: number;
   splitSum: number;
   remaining: number;
   isBalanced: boolean;
 } {
   const items = Array.isArray(exp.splitItems) ? exp.splitItems : [];
   let giftCount = 0;
+  let refundCount = 0;
+  let refundSum = 0;
   let sum = 0;
   for (const item of items) {
     const amt = Number(item.amount) || 0;
@@ -383,28 +481,133 @@ export function getMergedSplitSummary(
     if (isGiftSplitItem(item)) {
       giftCount += 1;
     }
+    if (isRefundedSplitItem(item)) {
+      refundCount += 1;
+      const rAmt = Number(item.refundAmount);
+      refundSum += Number.isFinite(rAmt) && rAmt >= 0 ? rAmt : 0;
+    }
   }
   const splitSum = roundCents(sum);
-  const remaining = roundCents((Number(exp.amount) || 0) - splitSum);
+  const refundTotal = roundCents(refundSum);
+  const netAmount = roundCents(Math.max(0, Number(exp.amount) || 0));
+  const originalAmount =
+    refundCount > 0
+      ? getMergedOrderOriginalAmount(exp)
+      : netAmount;
+  const remaining = roundCents(originalAmount - splitSum);
   const isBalanced = items.length > 0 && Math.abs(remaining) < 0.01;
   return {
     splitCount: items.length,
     giftCount,
+    refundCount,
+    refundTotal,
+    originalAmount,
+    netAmount,
     splitSum,
     remaining,
     isBalanced,
   };
 }
 
+function allocateNetAmountToItems(
+  items: SplitExpenseItem[],
+  targetNetAmount: number
+): number[] {
+  const targetCents = Math.max(0, Math.round((targetNetAmount + Number.EPSILON) * 100));
+  if (items.length === 0) return [];
+  if (targetCents === 0) return items.map(() => 0);
+
+  const nonGiftIndices = items
+    .map((item, idx) => ({ idx, amt: Math.max(0, Number(item.amount) || 0) }))
+    .filter((x) => x.amt >= 0.005);
+
+  const pool =
+    nonGiftIndices.length > 0
+      ? nonGiftIndices
+      : items.map((_, idx) => ({ idx, amt: 1 }));
+  const totalWeight = pool.reduce((s, x) => s + x.amt, 0);
+
+  const resultCents = items.map(() => 0);
+  const remainders: Array<{ idx: number; frac: number }> = [];
+  let assigned = 0;
+
+  for (const entry of pool) {
+    const exact = (targetCents * entry.amt) / totalWeight;
+    const floored = Math.floor(exact);
+    resultCents[entry.idx] = floored;
+    assigned += floored;
+    remainders.push({ idx: entry.idx, frac: exact - floored });
+  }
+
+  let left = targetCents - assigned;
+  remainders.sort((a, b) => b.frac - a.frac);
+  for (let i = 0; i < remainders.length && left > 0; i += 1) {
+    resultCents[remainders[i].idx] += 1;
+    left -= 1;
+  }
+
+  return resultCents.map((c) => roundCents(c / 100));
+}
+
 /**
  * Expands merged orders into their individual split line items for category/chart/statistical aggregation.
  * Merged orders with 0 split items fall back to the parent record until split items are added.
+ * Refunded split items are excluded from total ledger stats; when coupon stacking causes the
+ * actual refund amount to differ from the refunded item's original price, kept items are
+ * reconciled so their sum equals the merged order's exact net amount (exp.amount).
  */
 export function expandExpensesForStats(expenses: ExpenseRecord[]): ExpenseRecord[] {
   const expanded: ExpenseRecord[] = [];
   for (const exp of expenses) {
     if (exp.isMerged && Array.isArray(exp.splitItems) && exp.splitItems.length > 0) {
-      for (const item of exp.splitItems) {
+      const hasRefund = exp.splitItems.some((item) => isRefundedSplitItem(item));
+      if (!hasRefund) {
+        for (const item of exp.splitItems) {
+          expanded.push({
+            ...exp,
+            id: `${exp.id}::${item.id}`,
+            title: item.title,
+            majorCategory: item.majorCategory,
+            majorCategoryId: item.majorCategoryId,
+            majorCategoryLabel: item.majorCategoryLabel,
+            subCategory: item.subCategory,
+            amount: Number(item.amount) || 0,
+            purchaseSource: item.purchaseSource || '',
+            notes: item.notes || '',
+            isMerged: false,
+            splitItems: undefined,
+          });
+        }
+        continue;
+      }
+
+      const netParentAmount = roundCents(Math.max(0, Number(exp.amount) || 0));
+      if (netParentAmount < 0.005) {
+        // Entire merged order refunded: excluded from total ledger stats
+        continue;
+      }
+
+      const keptItems = exp.splitItems.filter((item) => !isRefundedSplitItem(item));
+      if (keptItems.length === 0) {
+        // All split items marked refunded, yet partial refund leaves positive net balance
+        expanded.push({
+          ...exp,
+          amount: netParentAmount,
+          isMerged: false,
+          splitItems: undefined,
+        });
+        continue;
+      }
+
+      const keptSum = roundCents(
+        keptItems.reduce((s, item) => s + (Number(item.amount) || 0), 0)
+      );
+      const effectiveAmounts =
+        Math.abs(keptSum - netParentAmount) < 0.005
+          ? keptItems.map((item) => roundCents(Number(item.amount) || 0))
+          : allocateNetAmountToItems(keptItems, netParentAmount);
+
+      keptItems.forEach((item, idx) => {
         expanded.push({
           ...exp,
           id: `${exp.id}::${item.id}`,
@@ -413,13 +616,13 @@ export function expandExpensesForStats(expenses: ExpenseRecord[]): ExpenseRecord
           majorCategoryId: item.majorCategoryId,
           majorCategoryLabel: item.majorCategoryLabel,
           subCategory: item.subCategory,
-          amount: Number(item.amount) || 0,
+          amount: effectiveAmounts[idx],
           purchaseSource: item.purchaseSource || '',
           notes: item.notes || '',
           isMerged: false,
           splitItems: undefined,
         });
-      }
+      });
     } else {
       expanded.push(exp);
     }
@@ -1587,15 +1790,36 @@ export function generateExpensesCsv(
 
     if (e.isMerged) {
       const splitItems = Array.isArray(e.splitItems) ? e.splitItems : [];
-      const giftCount = splitItems.filter((item) => isGiftSplitItem(item)).length;
+      const mergedSummary = getMergedSplitSummary(e);
+      const tags: string[] = [];
+      if (mergedSummary.giftCount > 0) {
+        tags.push(`含 ${mergedSummary.giftCount} 赠品`);
+      }
+      if (mergedSummary.refundCount > 0) {
+        tags.push(
+          `含 ${mergedSummary.refundCount} 退货退款，已退 ¥${mergedSummary.refundTotal.toFixed(2)}`
+        );
+      }
+      const parentDesc =
+        tags.length > 0
+          ? `📦 合单 (${splitItems.length} 笔明细，${tags.join('，')})`
+          : `📦 合单 (${splitItems.length} 笔明细)`;
+      const parentNotes =
+        mergedSummary.refundCount > 0
+          ? [
+              `原合单总额 ¥${mergedSummary.originalAmount.toFixed(2)}，已退 ¥${mergedSummary.refundTotal.toFixed(2)}`,
+              e.notes || '',
+            ]
+              .filter(Boolean)
+              .join('；')
+          : e.notes || '';
+
       rows.push([
         '📦',
         e.date,
         getWeekdayLabel(e.date),
         e.title,
-        giftCount > 0
-          ? `📦 合单 (${splitItems.length} 笔明细，含 ${giftCount} 赠品)`
-          : `📦 合单 (${splitItems.length} 笔明细)`,
+        parentDesc,
         '合单汇总',
         e.amount.toFixed(2),
         getPurchaseSourceLabel(e.purchaseSource),
@@ -1606,11 +1830,12 @@ export function generateExpensesCsv(
         e.lockByA ? '是' : '否',
         e.lockByB ? '是' : '否',
         `${lockIcon} ${lockLabel}`,
-        e.notes || '',
+        parentNotes,
       ]);
 
       for (const item of splitItems) {
         const isGift = isGiftSplitItem(item);
+        const isRefunded = isRefundedSplitItem(item);
         const childIcon = getExpenseIcon(
           {
             majorCategory: item.majorCategory,
@@ -1628,15 +1853,25 @@ export function generateExpensesCsv(
           },
           settings
         );
-        const displayTitle = isGift ? formatGiftCsvTitle(item.title) : item.title;
+        const baseTitle = isGift ? formatGiftCsvTitle(item.title) : item.title;
+        const displayTitle = isRefunded ? `【已退货退款】${baseTitle}` : baseTitle;
+        const refundAmt = Number(item.refundAmount) || 0;
+        const childNotes = isRefunded
+          ? [
+              `原价 ¥${item.amount.toFixed(2)}，实退 ¥${refundAmt.toFixed(2)}（不计入总账）`,
+              item.notes || '',
+            ]
+              .filter(Boolean)
+              .join('；')
+          : item.notes || '';
         rows.push([
-          isGift ? '🎁' : childIcon,
+          isRefunded ? '↩️' : isGift ? '🎁' : childIcon,
           e.date,
           getWeekdayLabel(e.date),
           `  ↳ ${displayTitle}`,
           `${childMajor.icon} ${childMajor.shortLabel}`,
           `${childIcon} ${item.subCategory}`,
-          item.amount.toFixed(2),
+          isRefunded ? '0.00' : item.amount.toFixed(2),
           getPurchaseSourceLabel(item.purchaseSource),
           payerLabel,
           `${chMeta.icon} ${chMeta.label}`,
@@ -1645,7 +1880,7 @@ export function generateExpensesCsv(
           e.lockByA ? '是' : '否',
           e.lockByB ? '是' : '否',
           `${lockIcon} ${lockLabel}`,
-          item.notes || '',
+          childNotes,
         ]);
       }
       continue;
@@ -2005,9 +2240,17 @@ export function buildMergedOrderDraft(
     }
   }
 
-  const totalAmount = roundCents(
+  const grossTotal = roundCents(
     splitItems.reduce((sum, item) => sum + item.amount, 0)
   );
+  const refundTotal = roundCents(
+    splitItems.reduce(
+      (sum, item) =>
+        sum + (isRefundedSplitItem(item) ? Math.max(0, Number(item.refundAmount) || 0) : 0),
+      0
+    )
+  );
+  const totalAmount = roundCents(Math.max(0, grossTotal - refundTotal));
 
   // Pick latest date among selected expenses
   const latestDate = sorted[0]?.date || new Date().toISOString().slice(0, 10);

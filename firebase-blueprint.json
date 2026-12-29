@@ -206,7 +206,12 @@
           "maxLength": 40
         },
         "amount": {
-          "type": "number"
+          "type": "number",
+          "description": "Effective net expense amount counted in ledger totals; may be 0 for a fully refunded merged order."
+        },
+        "originalAmount": {
+          "type": "number",
+          "description": "Optional original gross total of a merged order before split item refunds are deducted."
         },
         "payer": {
           "type": "string",
@@ -246,7 +251,7 @@
         },
         "splitItems": {
           "type": "array",
-          "description": "Bounded list (max 50) of itemized split sub-expenses belonging to a merged order; individual split item amounts may be 0 for gift items while parent expense amount remains strictly positive."
+          "description": "Bounded list (max 50) of itemized split sub-expenses belonging to a merged order; individual items may be 0 for gifts and carry optional isRefunded/refundAmount flags."
         },
         "lockByA": {
           "type": "boolean"
