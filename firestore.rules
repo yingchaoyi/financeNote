@@ -45,7 +45,10 @@ service cloud.firestore {
     function isHouseholdMemberData(data) {
       return isEmailVerified() && (
         data.ownerUid == request.auth.uid ||
-        (request.auth.token.email is string && request.auth.token.email in data.memberEmails)
+        (request.auth.token.email is string && (
+          request.auth.token.email.lower() in data.memberEmails ||
+          data.partnerEmail == request.auth.token.email.lower()
+        ))
       );
     }
 
@@ -381,7 +384,7 @@ service cloud.firestore {
               'updatedAt'
             ])) ||
           // Action 2: Invited partner updates household names, dates, budgets, or categories/sources
-          (request.auth.token.email in existing().memberEmails &&
+          (isHouseholdMemberData(existing()) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'householdName',
               'moveInDate',
@@ -404,7 +407,7 @@ service cloud.firestore {
 
       match /accounts/{accountId} {
         allow get: if isValidId(householdId) && isValidId(accountId) && isParentMember(householdId);
-        allow list: if isHouseholdMemberData(existing());
+        allow list: if isValidId(householdId) && isParentMember(householdId);
 
         allow create: if isEmailVerified() &&
           isValidId(householdId) &&
@@ -443,7 +446,7 @@ service cloud.firestore {
 
       match /expenses/{expenseId} {
         allow get: if isValidId(householdId) && isValidId(expenseId) && isParentMember(householdId);
-        allow list: if isHouseholdMemberData(existing());
+        allow list: if isValidId(householdId) && isParentMember(householdId);
 
         allow create: if isEmailVerified() &&
           isValidId(householdId) &&
@@ -508,7 +511,7 @@ service cloud.firestore {
 
       match /incomes/{incomeId} {
         allow get: if isValidId(householdId) && isValidId(incomeId) && isParentMember(householdId);
-        allow list: if isHouseholdMemberData(existing());
+        allow list: if isValidId(householdId) && isParentMember(householdId);
 
         allow create: if isEmailVerified() &&
           isValidId(householdId) &&

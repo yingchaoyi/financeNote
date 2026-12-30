@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -49,12 +50,20 @@ import {
   sanitizeStatDimensions,
 } from './payloadSanitizers';
 
+import {
+  selectPreferredHousehold,
+  type HouseholdOption,
+} from './householdSelection';
+
+export type { HouseholdOption };
+
 export interface HouseholdContext {
   householdId: string;
   ownerUid: string;
   ownerEmail: string;
   memberEmails: string[];
   isOwner: boolean;
+  availableHouseholds: HouseholdOption[];
 }
 
 function makeDocId(prefix: string): string {
@@ -158,12 +167,44 @@ function mapDocToSettings(
   };
 }
 
+function mapDocToHouseholdOption(
+  id: string,
+  data: Record<string, unknown>,
+  uid: string,
+  fallbackEmail: string
+): HouseholdOption {
+  const memberEmails = Array.isArray(data.memberEmails)
+    ? (data.memberEmails as unknown[])
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter(Boolean)
+    : [fallbackEmail];
+  const ownerUid = String(data.ownerUid || id);
+  const partnerEmail =
+    typeof data.partnerEmail === 'string'
+      ? data.partnerEmail.trim().toLowerCase()
+      : '';
+  const householdName =
+    typeof data.householdName === 'string' && data.householdName.trim()
+      ? data.householdName.trim()
+      : '双人共居账本';
+  return {
+    householdId: id,
+    householdName,
+    ownerUid,
+    ownerEmail: memberEmails[0] || fallbackEmail,
+    partnerEmail,
+    memberEmails: memberEmails.length > 0 ? memberEmails : [fallbackEmail],
+    isOwner: ownerUid === uid,
+  };
+}
+
 /**
- * Resolves the user's cloud household (either an invited shared household or their own UID household),
- * creating an empty household on first login so everything persists across refreshes and restarts.
+ * Resolves the user's cloud household (checking BOTH invited shared households and their own UID household),
+ * prioritizing an invited shared ledger over an empty personal stub, and creating a fresh household only on first login.
  */
 export async function resolveOrCreateHousehold(
-  user: User
+  user: User,
+  preferredHouseholdId?: string | null
 ): Promise<HouseholdContext> {
   const uid = assertValidId(user.uid, 'user.uid');
   const userEmail = clampString(user.email || '', 120).toLowerCase();
@@ -171,55 +212,104 @@ export async function resolveOrCreateHousehold(
     throw new Error('当前 Google 账号未返回有效邮箱，无法初始化云端账本。');
   }
 
-  // 1. Check if this user already created their own household
   const ownRef = doc(db, 'households', uid);
+  const optionMap = new Map<string, HouseholdOption>();
+
+  // 1. Fetch own household doc + all households where this email is listed in memberEmails or partnerEmail
   let ownSnap;
   try {
     ownSnap = await getDoc(ownRef);
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `households/${uid}`);
   }
-
   if (ownSnap.exists()) {
-    const data = ownSnap.data();
-    const memberEmails = Array.isArray(data.memberEmails)
-      ? (data.memberEmails as string[])
-      : [userEmail];
-    return {
-      householdId: uid,
-      ownerUid: String(data.ownerUid || uid),
-      ownerEmail: memberEmails[0] || userEmail,
-      memberEmails,
-      isOwner: true,
-    };
+    optionMap.set(
+      ownSnap.id,
+      mapDocToHouseholdOption(ownSnap.id, ownSnap.data(), uid, userEmail)
+    );
   }
 
-  // 2. Check if another partner invited this user's Google email
   try {
-    const invitedQuery = query(
-      collection(db, 'households'),
-      where('memberEmails', 'array-contains', userEmail)
+    const invitedByMembersSnap = await getDocs(
+      query(
+        collection(db, 'households'),
+        where('memberEmails', 'array-contains', userEmail)
+      )
     );
-    const invitedSnap = await getDocs(invitedQuery);
-    if (!invitedSnap.empty) {
-      const firstDoc = invitedSnap.docs[0];
-      const data = firstDoc.data();
-      const memberEmails = Array.isArray(data.memberEmails)
-        ? (data.memberEmails as string[])
-        : [userEmail];
-      return {
-        householdId: firstDoc.id,
-        ownerUid: String(data.ownerUid || firstDoc.id),
-        ownerEmail: memberEmails[0] || userEmail,
-        memberEmails,
-        isOwner: data.ownerUid === uid,
-      };
+    for (const d of invitedByMembersSnap.docs) {
+      if (!optionMap.has(d.id)) {
+        optionMap.set(
+          d.id,
+          mapDocToHouseholdOption(d.id, d.data(), uid, userEmail)
+        );
+      }
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'households');
+    // Only fail hard if we didn't even find an own household; otherwise log and continue to partnerEmail query
+    if (optionMap.size === 0) {
+      handleFirestoreError(err, OperationType.LIST, 'households');
+    } else {
+      console.warn('memberEmails household lookup failed:', err);
+    }
   }
 
-  // 3. Otherwise initialize a fresh empty household for this user
+  try {
+    const invitedByPartnerSnap = await getDocs(
+      query(
+        collection(db, 'households'),
+        where('partnerEmail', '==', userEmail)
+      )
+    );
+    for (const d of invitedByPartnerSnap.docs) {
+      if (!optionMap.has(d.id)) {
+        optionMap.set(
+          d.id,
+          mapDocToHouseholdOption(d.id, d.data(), uid, userEmail)
+        );
+      }
+    }
+  } catch (err) {
+    console.warn('partnerEmail household lookup failed:', err);
+  }
+
+  const availableHouseholds = Array.from(optionMap.values()).sort((a, b) => {
+    if (a.isOwner !== b.isOwner) return a.isOwner ? 1 : -1;
+    return a.householdName.localeCompare(b.householdName, 'zh-CN');
+  });
+
+  if (availableHouseholds.length > 0) {
+    const hasOwn = availableHouseholds.some((o) => o.isOwner);
+    const hasInvited = availableHouseholds.some((o) => !o.isOwner);
+    let ownHasExpenses = true;
+    if (hasOwn && hasInvited && !preferredHouseholdId) {
+      try {
+        const probe = await getDocs(
+          query(collection(db, 'households', uid, 'expenses'), limit(1))
+        );
+        ownHasExpenses = !probe.empty;
+      } catch {
+        ownHasExpenses = false;
+      }
+    }
+
+    const chosen = selectPreferredHousehold(
+      availableHouseholds,
+      ownHasExpenses,
+      preferredHouseholdId
+    );
+    if (chosen) {
+      return {
+        householdId: chosen.householdId,
+        ownerUid: chosen.ownerUid,
+        ownerEmail: chosen.ownerEmail,
+        memberEmails: chosen.memberEmails,
+        isOwner: chosen.isOwner,
+        availableHouseholds,
+      };
+    }
+  }
+
+  // 2. Otherwise initialize a fresh empty household for this user
   const defaults = createDefaultSettings();
   const memberEmails = sanitizeMemberEmails(userEmail);
   try {
@@ -247,18 +337,29 @@ export async function resolveOrCreateHousehold(
     handleFirestoreError(err, OperationType.CREATE, `households/${uid}`);
   }
 
+  const createdOption: HouseholdOption = {
+    householdId: uid,
+    householdName: defaults.householdName,
+    ownerUid: uid,
+    ownerEmail: userEmail,
+    partnerEmail: '',
+    memberEmails,
+    isOwner: true,
+  };
+
   return {
     householdId: uid,
     ownerUid: uid,
     ownerEmail: userEmail,
     memberEmails,
     isOwner: true,
+    availableHouseholds: [createdOption],
   };
 }
 
 export function subscribeHouseholdData(
   ctx: HouseholdContext,
-  userEmail: string,
+  _userEmail: string,
   callbacks: {
     onSettings: (settings: HouseholdSettings, memberEmails: string[]) => void;
     onAccounts: (accounts: PaymentAccount[]) => void;
@@ -267,15 +368,12 @@ export function subscribeHouseholdData(
     onError: (err: Error) => void;
   }
 ): Unsubscribe {
-  const { householdId, isOwner, ownerUid } = ctx;
-  const cleanEmail = userEmail.toLowerCase();
+  const { householdId } = ctx;
 
-  const buildScopedQuery = (subName: 'accounts' | 'expenses' | 'incomes') => {
-    const colRef = collection(db, 'households', householdId, subName);
-    return isOwner
-      ? query(colRef, where('ownerUid', '==', ownerUid))
-      : query(colRef, where('memberEmails', 'array-contains', cleanEmail));
-  };
+  // Subcollection access is enforced by the parent household Master Gate rule (isParentMember),
+  // so both owner and invited partner read the complete household collections without missing records due to stale memberEmails.
+  const buildScopedQuery = (subName: 'accounts' | 'expenses' | 'incomes') =>
+    collection(db, 'households', householdId, subName);
 
   let latestRawSettings: Record<string, unknown> = {};
   let latestAccounts: PaymentAccount[] = [];
@@ -1128,7 +1226,9 @@ export const firestoreLedgerService = {
           try {
             await batch.commit();
           } catch (err) {
-            handleFirestoreError(err, OperationType.UPDATE, path);
+            // Subcollection access is enforced by the parent household Master Gate;
+            // log any legacy doc batch mismatch without failing the household settings save.
+            console.warn('Subcollection memberEmails batch sync warning:', err);
           }
         }
       }

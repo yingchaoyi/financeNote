@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Cloud, Download, Trash2 } from 'lucide-react';
 import type { HouseholdSettings, PaymentAccount } from '../types/ledger';
+import type { HouseholdOption } from '../services/householdSelection';
 import { AccountManager } from './AccountManager';
 import { CategorySourceManager } from './CategorySourceManager';
 
@@ -9,6 +10,9 @@ interface SettingsViewProps {
   recordCount: number;
   isOwner: boolean;
   ownerEmail: string;
+  activeHouseholdId?: string;
+  availableHouseholds?: HouseholdOption[];
+  onSwitchHousehold?: (householdId: string) => Promise<void>;
   onSaveSettings: (next: Partial<HouseholdSettings>) => Promise<void>;
   onAddAccount: (payload: Omit<PaymentAccount, 'id'>) => Promise<PaymentAccount>;
   onUpdateAccount: (
@@ -25,6 +29,9 @@ export function SettingsView({
   recordCount,
   isOwner,
   ownerEmail,
+  activeHouseholdId,
+  availableHouseholds = [],
+  onSwitchHousehold,
   onSaveSettings,
   onAddAccount,
   onUpdateAccount,
@@ -148,6 +155,51 @@ export function SettingsView({
               {!isOwner && '（您当前通过伴侣共享权限访问此账本）'}
             </p>
           </div>
+
+          {availableHouseholds.length > 1 && onSwitchHousehold && (
+            <div className="p-3.5 rounded-md border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 space-y-2">
+              <div className="text-xs font-medium text-blue-900 dark:text-blue-200">
+                检测到多个可访问的云端账本（可随时切换）
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {availableHouseholds.map((opt) => {
+                  const isCurrent = opt.householdId === activeHouseholdId;
+                  return (
+                    <button
+                      key={opt.householdId}
+                      type="button"
+                      disabled={isCurrent}
+                      onClick={() => void onSwitchHousehold(opt.householdId)}
+                      className={`text-left px-3 py-2 rounded-md border text-xs transition-colors ${
+                        isCurrent
+                          ? 'bg-white dark:bg-slate-900 border-blue-500 dark:border-blue-500 text-slate-900 dark:text-slate-100 cursor-default'
+                          : 'bg-white/80 dark:bg-slate-900/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-400 dark:hover:border-blue-500'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium truncate">
+                          {opt.householdName}
+                        </span>
+                        <span
+                          className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                            opt.isOwner
+                              ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                              : 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          {opt.isOwner ? '我的账本' : '伴侣共享'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono-num truncate">
+                        创建者：{opt.ownerEmail}
+                        {isCurrent ? ' · 当前使用中' : ''}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             <div className="p-4 border border-slate-200 dark:border-slate-700 rounded-md space-y-3">

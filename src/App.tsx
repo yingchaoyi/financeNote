@@ -202,19 +202,23 @@ export default function App() {
   // Auth listener + redirect result recovery
   useEffect(() => {
     let mounted = true;
+    let lastUid: string | null = null;
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       if (!mounted) return;
-      setUser(nextUser);
-      setAuthReady(true);
-      if (nextUser) {
-        setAuthError('');
-        setAuthBusy(false);
-      } else {
+      const nextUid = nextUser?.uid ?? null;
+      if (lastUid !== nextUid) {
+        lastUid = nextUid;
         setHouseholdCtx(null);
         setExpenses([]);
         setIncomes([]);
         setAccounts([]);
         setSettings(createDefaultSettings());
+      }
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        setAuthError('');
+        setAuthBusy(false);
       }
     });
 
@@ -256,19 +260,52 @@ export default function App() {
   }, [authReady, user, refreshAuthorizedDomains]);
 
   // Resolve household & subscribe to real-time Firestore streams
-  const initHousehold = useCallback(async (currentUser: User) => {
-    setLoadingLedger(true);
-    setLoadError('');
-    try {
-      const ctx = await resolveOrCreateHousehold(currentUser);
-      setHouseholdCtx(ctx);
-    } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : '无法连接云端账本，请刷新重试。'
-      );
-      setLoadingLedger(false);
-    }
-  }, []);
+  const initHousehold = useCallback(
+    async (currentUser: User, explicitHouseholdId?: string | null) => {
+      setLoadingLedger(true);
+      setLoadError('');
+      setHouseholdCtx(null);
+      setExpenses([]);
+      setIncomes([]);
+      setAccounts([]);
+      try {
+        const storageKey = `co_living_preferred_household_${currentUser.uid}`;
+        let preferredId = explicitHouseholdId;
+        if (preferredId === undefined) {
+          try {
+            preferredId = localStorage.getItem(storageKey);
+          } catch {
+            preferredId = null;
+          }
+        }
+        const ctx = await resolveOrCreateHousehold(currentUser, preferredId);
+        setHouseholdCtx(ctx);
+      } catch (err) {
+        setLoadError(
+          err instanceof Error ? err.message : '无法连接云端账本，请刷新重试。'
+        );
+        setLoadingLedger(false);
+      }
+    },
+    []
+  );
+
+  const handleSwitchHousehold = useCallback(
+    async (targetHouseholdId: string) => {
+      if (!user) return;
+      try {
+        localStorage.setItem(
+          `co_living_preferred_household_${user.uid}`,
+          targetHouseholdId
+        );
+      } catch {
+        // Ignore storage quota/privacy mode failures
+      }
+      await initHousehold(user, targetHouseholdId);
+      showToast('已切换云端账本');
+    },
+    [user, initHousehold, showToast]
+  );
 
   useEffect(() => {
     if (!user) return;
@@ -1312,6 +1349,9 @@ export default function App() {
               recordCount={expenses.length + incomes.length}
               isOwner={householdCtx.isOwner}
               ownerEmail={householdCtx.ownerEmail}
+              activeHouseholdId={householdCtx.householdId}
+              availableHouseholds={householdCtx.availableHouseholds}
+              onSwitchHousehold={handleSwitchHousehold}
               onSaveSettings={handleSaveSettings}
               onAddAccount={handleAddAccount}
               onUpdateAccount={handleUpdateAccount}
