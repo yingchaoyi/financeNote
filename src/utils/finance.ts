@@ -1944,6 +1944,30 @@ export function matchesMultiSource(
   );
 }
 
+export function getMajorCategoryIdsByRoles(
+  roles: MajorCategory[],
+  settings?: Partial<HouseholdSettings>
+): string[] {
+  const categories = getEffectiveCategories(settings);
+  const matched = categories
+    .filter((cat) =>
+      roles.includes(resolveStatDimensionMeta(cat.statGroup, settings).role)
+    )
+    .map((cat) => cat.id);
+  return matched.length > 0 ? matched : [...roles];
+}
+
+function matchesMajorCategoryFilter(
+  exp: Pick<ExpenseRecord, 'majorCategory' | 'majorCategoryId' | 'majorCategoryLabel'>,
+  majorIds: string[],
+  settings: HouseholdSettings
+): boolean {
+  if (majorIds.length === 0) return true;
+  const resolved = resolveExpenseMajorCategoryMeta(exp, settings);
+  const rawId = exp.majorCategoryId || exp.majorCategory;
+  return majorIds.includes(resolved.id) || majorIds.includes(rawId);
+}
+
 export function matchesSplitItemFilters(
   item: SplitExpenseItem,
   criteria: Pick<
@@ -1956,12 +1980,8 @@ export function matchesSplitItemFilters(
     ignoreSearchCheck?: boolean;
   }
 ): boolean {
-  if (criteria.majorIds.length > 0) {
-    const itemMajorId = item.majorCategoryId || item.majorCategory;
-    const hitMajor = criteria.majorIds.some(
-      (id) => itemMajorId === id || item.majorCategory === id
-    );
-    if (!hitMajor) return false;
+  if (!matchesMajorCategoryFilter(item, criteria.majorIds, settings)) {
+    return false;
   }
 
   if (
@@ -2103,12 +2123,8 @@ export function filterLedgerExpenses(
         return true;
       }
 
-      if (criteria.majorIds.length > 0) {
-        const expMajorId = e.majorCategoryId || e.majorCategory;
-        const hitMajor = criteria.majorIds.some(
-          (id) => expMajorId === id || e.majorCategory === id
-        );
-        if (!hitMajor) return false;
+      if (!matchesMajorCategoryFilter(e, criteria.majorIds, settings)) {
+        return false;
       }
 
       if (

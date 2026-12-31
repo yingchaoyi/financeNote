@@ -48,7 +48,7 @@ import { BudgetAccountsView } from './components/BudgetAccountsView';
 import { DualUnlockModal } from './components/DualUnlockModal';
 import { EntryModal, type EntryMode } from './components/EntryModal';
 import { ExportModal } from './components/ExportModal';
-import { LedgerView } from './components/LedgerView';
+import { LedgerView, type LedgerFilterPreset } from './components/LedgerView';
 import type { BatchMergeSubmitPayload } from './components/MergeExpensesModal';
 import { OverviewView } from './components/OverviewView';
 import { PeriodPicker } from './components/PeriodPicker';
@@ -170,6 +170,28 @@ export default function App() {
   const [splitParentExpenseId, setSplitParentExpenseId] = useState<string | null>(null);
   const [editingSplitItem, setEditingSplitItem] = useState<SplitExpenseItem | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [ledgerFilterPreset, setLedgerFilterPreset] =
+    useState<LedgerFilterPreset | null>(null);
+
+  const handleDrillDownToLedger = useCallback(
+    (preset: { periodKey: string; majorIds: string[]; label: string }) => {
+      setSelectedMonth(preset.periodKey);
+      setLedgerFilterPreset({
+        token: Date.now(),
+        majorIds: preset.majorIds,
+        label: preset.label,
+      });
+      setActiveTab('ledger');
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    []
+  );
+
+  const handleConsumeLedgerPreset = useCallback(() => {
+    setLedgerFilterPreset(null);
+  }, []);
 
   const splitParentExpense = useMemo(
     () =>
@@ -1224,6 +1246,7 @@ export default function App() {
               selectedMonth={selectedMonth}
               activePartner={activePartner}
               onNavigate={setActiveTab}
+              onDrillDownToLedger={handleDrillDownToLedger}
               onOpenNewEntry={() => {
                 setEditingExpense(null);
                 setSplitParentExpenseId(null);
@@ -1242,6 +1265,8 @@ export default function App() {
               settings={effectiveSettings}
               selectedMonth={selectedMonth}
               activePartner={activePartner}
+              initialFilterPreset={ledgerFilterPreset}
+              onConsumeFilterPreset={handleConsumeLedgerPreset}
               onAddExpense={() => {
                 setEditingExpense(null);
                 setSplitParentExpenseId(null);
@@ -1311,6 +1336,7 @@ export default function App() {
               incomes={incomes}
               settings={effectiveSettings}
               isDark={theme === 'dark'}
+              onDrillDownToLedger={handleDrillDownToLedger}
             />
           )}
 

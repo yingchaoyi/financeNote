@@ -27,6 +27,7 @@ import {
   getEffectiveStatDimensions,
   getIsoWeekKey,
   getLockStatus,
+  getMajorCategoryIdsByRoles,
   getMergedOrderOriginalAmount,
   getMergedSplitSummary,
   getPeriodDefaultMonth,
@@ -1778,3 +1779,139 @@ test('Merged order split item refunds handle Taobao coupon-stacking mismatch, ex
   assert.equal(afterDeleteRefunded.amount, 419.42);
   assert.equal(afterDeleteRefunded.originalAmount, undefined);
 });
+
+test('KPI card drill-down resolves custom categories by role and filters exact month, custom range, and full year', () => {
+  const settings: HouseholdSettings = {
+    householdName: '测试账本',
+    moveInDate: '2026-06-01',
+    partnerA: { id: 'A', name: '比卡超' },
+    partnerB: { id: 'B', name: '波加曼' },
+    accounts: sampleAccounts,
+    budgets: baseBudgets,
+    statDimensions: [
+      { id: 'daily', label: '日常消费', shortLabel: '日常', role: 'daily', colorToken: 'teal' },
+      { id: 'fixed', label: '固定支出', shortLabel: '固定', role: 'fixed', colorToken: 'indigo' },
+      { id: 'durable', label: '一次性耐用品', shortLabel: '耐用品', role: 'durable', colorToken: 'amber' },
+      { id: 'dim_travel', label: '旅行大额', shortLabel: '旅行', role: 'durable', colorToken: 'rose' },
+    ],
+    customCategories: [
+      { id: 'daily', statGroup: 'daily', icon: '🛒', label: '日常消费', shortLabel: '日常消费', subCategories: ['买菜生鲜'] },
+      { id: 'fixed', statGroup: 'fixed', icon: '🏠', label: '固定支出', shortLabel: '固定支出', subCategories: ['房租'] },
+      { id: 'durable', statGroup: 'durable', icon: '🛋️', label: '一次性耐用品', shortLabel: '耐用品', subCategories: ['家电'] },
+      { id: 'cat_travel', statGroup: 'dim_travel', icon: '✈️', label: '旅行大额', shortLabel: '旅行', subCategories: ['机票酒店'] },
+    ],
+  };
+
+  const list: ExpenseRecord[] = [
+    makeExpense({
+      id: 'e-nov-daily',
+      date: '2026-11-12',
+      title: '11月买菜',
+      majorCategory: 'daily',
+      majorCategoryId: 'daily',
+      subCategory: '买菜生鲜',
+      amount: 120,
+    }),
+    makeExpense({
+      id: 'e-nov-durable',
+      date: '2026-11-15',
+      title: '11月扫地机器人',
+      majorCategory: 'durable',
+      majorCategoryId: 'durable',
+      subCategory: '家电',
+      amount: 2500,
+    }),
+    makeExpense({
+      id: 'e-dec-fixed',
+      date: '2026-12-01',
+      title: '12月房租',
+      majorCategory: 'fixed',
+      majorCategoryId: 'fixed',
+      subCategory: '房租',
+      amount: 4200,
+    }),
+    makeExpense({
+      id: 'e-dec-travel',
+      date: '2026-12-10',
+      title: '跨年旅行机票',
+      majorCategory: 'daily', // stale fallback role, resolved category is cat_travel -> durable
+      majorCategoryId: 'cat_travel',
+      subCategory: '机票酒店',
+      amount: 1610.5,
+    }),
+    makeExpense({
+      id: 'e-dec-late-durable',
+      date: '2026-12-20',
+      title: '12月下旬显示器',
+      majorCategory: 'durable',
+      majorCategoryId: 'durable',
+      subCategory: '家电',
+      amount: 1800,
+    }),
+  ];
+
+  const routineIds = getMajorCategoryIdsByRoles(['daily', 'fixed'], settings);
+  const dailyIds = getMajorCategoryIdsByRoles(['daily'], settings);
+  const durableIds = getMajorCategoryIdsByRoles(['durable'], settings);
+
+  assert.deepEqual(routineIds, ['daily', 'fixed']);
+  assert.deepEqual(dailyIds, ['daily']);
+  assert.deepEqual(durableIds, ['durable', 'cat_travel']);
+
+  const baseCriteria = (selectedMonth: string, majorIds: string[]): LedgerFilterCriteria => ({
+    selectedMonth,
+    searchTerms: [],
+    majorIds,
+    subCategories: [],
+    sources: [],
+    payers: [],
+    channels: [],
+    accountIds: [],
+    lockStatuses: [],
+  });
+
+  // 12月一次性耐用品（含自定义剥离大类 cat_travel）
+  const decDurable = filterLedgerExpenses(list, baseCriteria('2026-12', durableIds), settings);
+  assert.deepEqual(
+    decDurable.map((e) => e.id).sort(),
+    ['e-dec-late-durable', 'e-dec-travel']
+  );
+
+  // 12月纯日常（不应误包含 cat_travel，即使其旧 majorCategory='daily'）
+  const decDaily = filterLedgerExpenses(list, baseCriteria('2026-12', dailyIds), settings);
+  assert.deepEqual(decDaily.map((e) => e.id), []);
+
+  // 11月10号到12月15号 一次性耐用品
+  const rangeDurable = filterLedgerExpenses(
+    list,
+    baseCriteria('RANGE:2026-11-10~2026-12-15', durableIds),
+    settings
+  );
+  assert.deepEqual(
+    rangeDurable.map((e) => e.id).sort(),
+    ['e-dec-travel', 'e-nov-durable']
+  );
+
+  // 11月10号到12月15号 日常维持成本（日常 + 固定）
+  const rangeRoutine = filterLedgerExpenses(
+    list,
+    baseCriteria('RANGE:2026-11-10~2026-12-15', routineIds),
+    settings
+  );
+  assert.deepEqual(
+    rangeRoutine.map((e) => e.id).sort(),
+    ['e-dec-fixed', 'e-nov-daily']
+  );
+
+  // 2026全年独立剥离支出（年度图表卡片跳转）
+  const yearDurable = filterLedgerExpenses(
+    list,
+    baseCriteria('RANGE:2026-01-01~2026-12-31', durableIds),
+    settings
+  );
+  assert.deepEqual(
+    yearDurable.map((e) => e.id).sort(),
+    ['e-dec-late-durable', 'e-dec-travel', 'e-nov-durable']
+  );
+});
+

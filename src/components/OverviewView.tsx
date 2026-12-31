@@ -19,6 +19,7 @@ import {
   getChannelMeta,
   getDimensionDisplayName,
   getLockStatus,
+  getMajorCategoryIdsByRoles,
   getMergedSplitSummary,
   getPayerLabel,
   getPurchaseSourceLabel,
@@ -44,6 +45,11 @@ interface OverviewViewProps {
   selectedMonth: string;
   activePartner: PartnerId;
   onNavigate: (tab: NavTab) => void;
+  onDrillDownToLedger?: (preset: {
+    periodKey: string;
+    majorIds: string[];
+    label: string;
+  }) => void;
   onOpenNewEntry: () => void;
   onQuickLock: (id: string, action: 'lock' | 'unlock') => void;
 }
@@ -55,6 +61,7 @@ export function OverviewView({
   selectedMonth,
   activePartner,
   onNavigate,
+  onDrillDownToLedger,
   onOpenNewEntry,
   onQuickLock,
 }: OverviewViewProps) {
@@ -157,10 +164,24 @@ export function OverviewView({
       {/* 4-Column KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
         {/* KPI 1: True Routine Living Cost */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <button
+          type="button"
+          data-testid="kpi-card-routine"
+          onClick={() =>
+            onDrillDownToLedger?.({
+              periodKey: selectedMonth,
+              majorIds: getMajorCategoryIdsByRoles(['daily', 'fixed'], settings),
+              label: '日常维持成本',
+            })
+          }
+          className="w-full text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-xs active:scale-[0.99] rounded-lg p-4 sm:p-5 transition-all cursor-pointer group focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-400/25"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span>日常维持成本（不含耐用品）</span>
-            <span className="text-slate-400 dark:text-slate-500">日常 + 固定</span>
+            <span className="inline-flex items-center gap-0.5 text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-200 transition-colors shrink-0">
+              <span>日常 + 固定</span>
+              <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
           </div>
           <div
             data-testid="kpi-routine-living"
@@ -172,14 +193,28 @@ export function OverviewView({
             <span>日常 {formatCurrency(summary.dailyTotal)}</span>
             <span>固定 {formatCurrency(summary.fixedTotal)}</span>
           </div>
-        </div>
+        </button>
 
         {/* KPI 2: Pure Daily Living */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <button
+          type="button"
+          data-testid="kpi-card-daily"
+          onClick={() =>
+            onDrillDownToLedger?.({
+              periodKey: selectedMonth,
+              majorIds: getMajorCategoryIdsByRoles(['daily'], settings),
+              label: '纯日常消费',
+            })
+          }
+          className="w-full text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-300 dark:hover:border-teal-700/80 hover:shadow-xs active:scale-[0.99] rounded-lg p-4 sm:p-5 transition-all cursor-pointer group focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span>纯日常消费（餐饮/买菜/日用）</span>
-            <span className={`font-medium ${dailyBudgetState.text}`}>
-              {dailyBudgetState.label}
+            <span
+              className={`inline-flex items-center gap-0.5 font-medium shrink-0 ${dailyBudgetState.text}`}
+            >
+              <span>{dailyBudgetState.label}</span>
+              <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
             </span>
           </div>
           <div
@@ -200,13 +235,27 @@ export function OverviewView({
               <span>{Math.round(summary.dailyBudgetRatio * 100)}%</span>
             </div>
           </div>
-        </div>
+        </button>
 
         {/* KPI 3: One-Time & Durables */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <button
+          type="button"
+          data-testid="kpi-card-durable"
+          onClick={() =>
+            onDrillDownToLedger?.({
+              periodKey: selectedMonth,
+              majorIds: getMajorCategoryIdsByRoles(['durable'], settings),
+              label: '一次性购置及耐用品',
+            })
+          }
+          className="w-full text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-700/80 hover:shadow-xs active:scale-[0.99] rounded-lg p-4 sm:p-5 transition-all cursor-pointer group focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span>一次性购置及耐用品</span>
-            <span className="text-amber-700 dark:text-amber-400 font-medium">独立剥离</span>
+            <span className="inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-400 font-medium shrink-0">
+              <span>独立剥离</span>
+              <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
           </div>
           <div
             data-testid="kpi-durable-cost"
@@ -220,7 +269,7 @@ export function OverviewView({
               {formatCurrency(summary.grandTotalOutflow)}
             </span>
           </div>
-        </div>
+        </button>
 
         {/* KPI 4: Income & Net Savings */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">

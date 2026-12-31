@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Lock } from 'lucide-react';
+import { ChevronRight, Lock } from 'lucide-react';
 import {
   STAT_DIMENSION_COLORS,
   calculateAnnualSummary,
@@ -9,6 +9,7 @@ import {
   getAvailableYears,
   getChannelMeta,
   getLockStatus,
+  getMajorCategoryIdsByRoles,
   getPayerLabel,
   getPurchaseSourceLabel,
   getYearKey,
@@ -27,6 +28,11 @@ interface AnnualChartViewProps {
   incomes: IncomeRecord[];
   settings: HouseholdSettings;
   isDark?: boolean;
+  onDrillDownToLedger?: (preset: {
+    periodKey: string;
+    majorIds: string[];
+    label: string;
+  }) => void;
 }
 
 export function AnnualChartView({
@@ -34,6 +40,7 @@ export function AnnualChartView({
   incomes,
   settings,
   isDark = false,
+  onDrillDownToLedger,
 }: AnnualChartViewProps) {
   const years = useMemo(
     () => getAvailableYears(expenses, incomes),
@@ -191,9 +198,24 @@ export function AnnualChartView({
 
       {/* Annual 4-KPI Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            月均日常维持成本（剔除剥离项）
+        <button
+          type="button"
+          data-testid="annual-card-avg-routine"
+          onClick={() =>
+            onDrillDownToLedger?.({
+              periodKey: `RANGE:${selectedYear}-01-01~${selectedYear}-12-31`,
+              majorIds: getMajorCategoryIdsByRoles(['daily', 'fixed'], settings),
+              label: `${selectedYear}年日常维持成本`,
+            })
+          }
+          className="w-full text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-xs active:scale-[0.99] rounded-lg p-4 sm:p-5 transition-all cursor-pointer group focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-slate-400/25"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span>月均日常维持成本（剔除剥离项）</span>
+            <span className="inline-flex items-center gap-0.5 text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-200 transition-colors shrink-0">
+              <span>明细</span>
+              <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
           </div>
           <div
             data-testid="annual-avg-routine"
@@ -207,10 +229,27 @@ export function AnnualChartView({
               {formatCurrency(annual.avgMonthlyDaily)}
             </span>
           </div>
-        </div>
+        </button>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">年度日常维持总支出</div>
+        <button
+          type="button"
+          data-testid="annual-card-total-routine"
+          onClick={() =>
+            onDrillDownToLedger?.({
+              periodKey: `RANGE:${selectedYear}-01-01~${selectedYear}-12-31`,
+              majorIds: getMajorCategoryIdsByRoles(['daily', 'fixed'], settings),
+              label: `${selectedYear}年日常维持总支出`,
+            })
+          }
+          className="w-full text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-300 dark:hover:border-teal-700/80 hover:shadow-xs active:scale-[0.99] rounded-lg p-4 sm:p-5 transition-all cursor-pointer group focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span>年度日常维持总支出</span>
+            <span className="inline-flex items-center gap-0.5 text-slate-400 dark:text-slate-500 group-hover:text-teal-700 dark:group-hover:text-teal-300 transition-colors shrink-0">
+              <span>明细</span>
+              <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </div>
           <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-slate-100 font-mono-num">
             {formatCurrency(annual.totalRoutine)}
           </div>
@@ -218,11 +257,26 @@ export function AnnualChartView({
             日常 {formatCurrency(annual.totalDaily)} · 固定{' '}
             {formatCurrency(annual.totalFixed)}
           </div>
-        </div>
+        </button>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            年度独立剥离支出（含耐用品等）
+        <button
+          type="button"
+          data-testid="annual-card-total-durable"
+          onClick={() =>
+            onDrillDownToLedger?.({
+              periodKey: `RANGE:${selectedYear}-01-01~${selectedYear}-12-31`,
+              majorIds: getMajorCategoryIdsByRoles(['durable'], settings),
+              label: `${selectedYear}年一次性购置及耐用品`,
+            })
+          }
+          className="w-full text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-700/80 hover:shadow-xs active:scale-[0.99] rounded-lg p-4 sm:p-5 transition-all cursor-pointer group focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span>年度独立剥离支出（含耐用品等）</span>
+            <span className="inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-400 font-medium shrink-0">
+              <span>明细</span>
+              <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+            </span>
           </div>
           <div
             data-testid="annual-total-durable"
@@ -236,7 +290,7 @@ export function AnnualChartView({
               {formatCurrency(annual.avgMonthlyTotalWithDurables)}
             </span>
           </div>
-        </div>
+        </button>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">年度总收入与净结余</div>

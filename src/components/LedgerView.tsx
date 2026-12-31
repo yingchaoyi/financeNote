@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type MouseEvent } from 'react';
+import { Fragment, useEffect, useMemo, useState, type MouseEvent } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -78,12 +78,20 @@ function shouldIgnoreRowSelectionClick(target: EventTarget | null): boolean {
   );
 }
 
+export interface LedgerFilterPreset {
+  token: number;
+  majorIds: string[];
+  label?: string;
+}
+
 interface LedgerViewProps {
   expenses: ExpenseRecord[];
   incomes: IncomeRecord[];
   settings: HouseholdSettings;
   selectedMonth: string;
   activePartner: PartnerId;
+  initialFilterPreset?: LedgerFilterPreset | null;
+  onConsumeFilterPreset?: () => void;
   onAddExpense: () => void;
   onAddIncome: () => void;
   onEditExpense: (expense: ExpenseRecord) => void;
@@ -114,6 +122,8 @@ export function LedgerView({
   settings,
   selectedMonth,
   activePartner,
+  initialFilterPreset,
+  onConsumeFilterPreset,
   onAddExpense,
   onAddIncome,
   onEditExpense,
@@ -133,7 +143,9 @@ export function LedgerView({
 }: LedgerViewProps) {
   const [ledgerTab, setLedgerTab] = useState<'expenses' | 'incomes'>('expenses');
   const [searchQuery, setSearchQuery] = useState('');
-  const [majorFilter, setMajorFilter] = useState<string[]>([]);
+  const [majorFilter, setMajorFilter] = useState<string[]>(
+    () => initialFilterPreset?.majorIds ?? []
+  );
   const [subFilter, setSubFilter] = useState<string[]>([]);
   const [sourceFilter, setSourceFilter] = useState<string[]>([]);
   const [lockFilter, setLockFilter] = useState<LockStatus[]>([]);
@@ -150,6 +162,22 @@ export function LedgerView({
     target: DeleteConfirmTarget;
     execute: () => Promise<void> | void;
   } | null>(null);
+
+  useEffect(() => {
+    if (!initialFilterPreset) return;
+    setLedgerTab('expenses');
+    setMajorFilter(initialFilterPreset.majorIds);
+    setSubFilter([]);
+    setSourceFilter([]);
+    setLockFilter([]);
+    setPayerFilter([]);
+    setChannelFilter([]);
+    setAccountFilter([]);
+    setSearchQuery('');
+    setExpandedMergedIds({});
+    setSelectedExpenseIds({});
+    onConsumeFilterPreset?.();
+  }, [initialFilterPreset, onConsumeFilterPreset]);
 
   const effectiveCategories = useMemo(
     () => getEffectiveCategories(settings),
